@@ -93,6 +93,15 @@
 
             <div class="order-fields" id="orderFields"></div>
 
+            <div class="people-bar" id="peopleBar">
+              <div class="pb-head">
+                <span class="pb-title">تقسيم الحساب</span>
+                <span class="pb-hint" id="pbHint"></span>
+                <button class="pb-view" id="btnOpenSplit">عرض التقسيم</button>
+              </div>
+              <div class="pb-chips" id="peopleChips"></div>
+            </div>
+
             <div class="cart-lines" id="cartLines"></div>
           </div>
 
@@ -324,6 +333,46 @@
     <div class="modal-foot">
       <button class="btn btn-danger" id="confirmYes">تأكيد</button>
       <button class="btn btn-ghost" id="confirmNo">إلغاء</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== مودال التقسيم ===== -->
+<div class="modal" id="splitModal" aria-hidden="true">
+  <div class="modal-card modal-split" role="dialog" aria-modal="true" aria-labelledby="splitTitle">
+    <div class="modal-head">
+      <h2 id="splitTitle">تقسيم الحساب</h2>
+      <button class="icon-btn" data-close="splitModal" aria-label="إغلاق">✕</button>
+    </div>
+    <div class="modal-body" id="splitBody"></div>
+    <div class="modal-foot" id="splitActions"></div>
+  </div>
+</div>
+
+<!-- ===== مودال اختيار الشخص ===== -->
+<div class="modal" id="personModal" aria-hidden="true">
+  <div class="modal-card modal-sm" role="dialog" aria-modal="true" aria-labelledby="personTitle">
+    <div class="modal-head">
+      <h2 id="personTitle">الطلب ده لمين؟</h2>
+      <button class="icon-btn" data-close="personModal" aria-label="إغلاق">✕</button>
+    </div>
+    <div class="modal-body"><div class="person-picker" id="personPicker"></div></div>
+  </div>
+</div>
+
+<!-- ===== مودال اسم الشخص ===== -->
+<div class="modal" id="renameModal" aria-hidden="true">
+  <div class="modal-card modal-sm" role="dialog" aria-modal="true" aria-labelledby="renameTitle">
+    <div class="modal-head">
+      <h2 id="renameTitle">اسم الشخص</h2>
+      <button class="icon-btn" data-close="renameModal" aria-label="إغلاق">✕</button>
+    </div>
+    <div class="modal-body">
+      <input id="renameInput" class="of-input" type="text" placeholder="مثال: أحمد" />
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-green" id="btnSaveRename">حفظ</button>
+      <button class="btn btn-ghost" id="btnDeletePerson">حذف الشخص</button>
     </div>
   </div>
 </div>

@@ -76,6 +76,8 @@ function newDraft(type) {
     servicePct: num(state.settings.servicePct),
     delivery: 0,
     discount: 0,
+    people: [],
+    activePerson: null,
     lines: []
   };
 }
@@ -225,7 +227,7 @@ function addToCart(itemId, vi) {
   const variant = vi === 1 ? (it.l2 || '') : (it.l1 || '');
   const found = d.lines.find((l) => l.itemId === itemId && l.vi === vi);
   if (found) found.qty += 1;
-  else d.lines.push({ itemId: it.id, vi, name: it.full || it.name, variant, price, qty: 1, note: '' });
+  else d.lines.push({ itemId: it.id, vi, name: it.full || it.name, variant, price, qty: 1, note: '', personId: d.activePerson || null });
   save();
   syncMenuBadges();
   renderCart();
@@ -291,6 +293,7 @@ function renderCart() {
   const d = draft();
   $$('#orderType .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.type === d.type));
   renderOrderFields();
+  renderPeopleBar();
 
   const wrap = $('#cartLines');
   if (!d.lines.length) {
@@ -303,7 +306,12 @@ function renderCart() {
       row.innerHTML =
         '<div class="line-main">' +
         '<div class="line-name">' + esc(l.name) + (l.variant ? ' <span class="v">' + esc(l.variant) + '</span>' : '') + '</div>' +
+        '<div class="line-tags">' +
         (l.note ? '<span class="line-note">' + esc(l.note) + '</span>' : '') +
+        (d.people && d.people.length
+          ? '<button class="person-chip' + (l.personId ? '' : ' none') + '" data-act="person">' + esc(personName(l.personId)) + '</button>'
+          : '') +
+        '</div>' +
         '<div class="line-price">' + money(l.price) + ' × ' + l.qty + '</div>' +
         '</div>' +
         '<div class="qty">' +
@@ -324,6 +332,7 @@ function renderCart() {
         else if (act === 'minus') setQty(idx, -1);
         else if (act === 'del') removeLine(idx);
         else if (act === 'note') openNote(idx);
+        else if (act === 'person') openPersonPicker(idx);
       });
       wrap.appendChild(row);
     });
@@ -416,7 +425,7 @@ function askConfirm(msg, cb) {
 }
 
 /* ===================== الفاتورة ===================== */
-function makeInvoice() {
+function makeInvoice(afterMode) {
   const d = draft();
   if (!d.lines.length) { toast('الطلب فاضي — ضيف أصناف الأول'); return; }
   if (d.type === 'dine' && !String(d.table).trim()) {
@@ -440,6 +449,7 @@ function makeInvoice() {
     type: d.type,
     table: d.type === 'dine' ? String(d.table).trim() : '',
     customer: { name: d.name.trim(), phone: d.phone.trim(), address: d.address.trim() },
+    people: (d.people || []).map((p) => ({ ...p })),
     lines: d.lines.map((l) => ({ ...l })),
     subtotal: t.sub,
     servicePct: num(d.servicePct),
@@ -461,7 +471,7 @@ function makeInvoice() {
   syncMenuBadges();
   renderHistory();
   renderSales();
-  showInvoice(order, true);
+  showInvoice(order, true, afterMode);
   return order;
 }
 
@@ -473,10 +483,13 @@ function orderMetaLine(o) {
   return bits.filter(Boolean).join(' · ');
 }
 
-function receiptHTML(o) {
+function receiptHTML(o, opts) {
   const S = state.settings;
   const cur = o.currency || S.currency;
-  const rows = o.lines.map((l) =>
+  const person = (opts && opts.person) || null;
+  const lines = person ? person.lines : o.lines;
+
+  const rows = lines.map((l) =>
     '<div class="ri">' +
     '<div class="ri-main"><div class="ri-name">' + esc(l.name) + (l.variant ? ' <span class="v">' + esc(l.variant) + '</span>' : '') + '</div>' +
     (l.note ? '<div class="ri-note">• ' + esc(l.note) + '</div>' : '') + '</div>' +
@@ -485,16 +498,26 @@ function receiptHTML(o) {
     '</div>'
   ).join('');
 
-  let totalsHTML = '<div class="rt-row"><span>المجموع الفرعي</span><b>' + money(o.subtotal) + '</b></div>';
-  if (o.service) totalsHTML += '<div class="rt-row"><span>خدمة <bdi dir="ltr">' + money(o.servicePct) + '%</bdi></span><b>' + money(o.service) + '</b></div>';
-  if (o.delivery) totalsHTML += '<div class="rt-row"><span>توصيل</span><b>' + money(o.delivery) + '</b></div>';
-  if (o.discount) totalsHTML += '<div class="rt-row"><span>خصم</span><b><bdi dir="ltr">−' + money(o.discount) + '</bdi></b></div>';
+  let totalsHTML = '';
+  if (person) {
+    totalsHTML += '<div class="rt-row"><span>المجموع الفرعي</span><b>' + money(person.sub) + '</b></div>';
+    if (person.service) totalsHTML += '<div class="rt-row"><span>خدمة (حصته من <bdi dir="ltr">' + money(o.servicePct) + '%</bdi>)</span><b>' + money(person.service) + '</b></div>';
+    if (person.delivery) totalsHTML += '<div class="rt-row"><span>توصيل (حصته)</span><b>' + money(person.delivery) + '</b></div>';
+    if (person.discount) totalsHTML += '<div class="rt-row"><span>خصم (حصته)</span><b><bdi dir="ltr">−' + money(person.discount) + '</bdi></b></div>';
+  } else {
+    totalsHTML += '<div class="rt-row"><span>المجموع الفرعي</span><b>' + money(o.subtotal) + '</b></div>';
+    if (o.service) totalsHTML += '<div class="rt-row"><span>خدمة <bdi dir="ltr">' + money(o.servicePct) + '%</bdi></span><b>' + money(o.service) + '</b></div>';
+    if (o.delivery) totalsHTML += '<div class="rt-row"><span>توصيل</span><b>' + money(o.delivery) + '</b></div>';
+    if (o.discount) totalsHTML += '<div class="rt-row"><span>خصم</span><b><bdi dir="ltr">−' + money(o.discount) + '</bdi></b></div>';
+  }
+  const netVal = person ? person.total : o.net;
 
   return '<div class="rcpt">' +
     '<div class="rcpt-top">' +
     '<div class="rcpt-name">' + esc(S.name) + '</div>' +
     '<div class="rcpt-tag">' + esc(S.tagline || '') + '</div>' +
     ((S.phone || S.address) ? '<div class="rcpt-contact">' + esc([S.phone, S.address].filter(Boolean).join(' · ')) + '</div>' : '') +
+    (person ? '<div class="rcpt-sub">حساب: ' + esc(person.name) + '</div>' : '') +
     '</div>' +
     '<div class="rcpt-meta">' +
     '<span>فاتورة رقم <b dir="ltr">#' + o.number + '</b></span>' +
@@ -504,18 +527,57 @@ function receiptHTML(o) {
     '<hr class="rcpt-hr">' +
     '<div class="rcpt-items">' + rows + '</div>' +
     '<div class="rcpt-totals">' + totalsHTML +
-    '<div class="rt-net"><span>الصافي</span><b>' + money(o.net) + ' ' + esc(cur) + '</b></div>' +
+    '<div class="rt-net"><span>' + (person ? 'إجمالي ' + esc(person.name) : 'الصافي') + '</span><b>' + money(netVal) + ' ' + esc(cur) + '</b></div>' +
     '</div>' +
-    '<div class="rcpt-foot"><strong>شكراً لزيارتكم</strong>' + esc(S.name) + ' · نتمنى لكم وجبة شهية</div>' +
+    '<div class="rcpt-foot"><strong>شكراً لزيارتكم</strong>' +
+    (person ? 'جزء من فاتورة #' + o.number + ' · إجمالي الفاتورة ' + money(o.net) + ' ' + esc(cur) : esc(S.name) + ' · نتمنى لكم وجبة شهية') +
+    '</div>' +
     '</div>';
 }
 
-function showInvoice(o, fresh) {
+let invMode = 'total';
+let invOrder = null;
+let invFresh = false;
+
+function showInvoice(o, fresh, mode) {
+  invOrder = o;
+  invFresh = !!fresh;
+  invMode = mode === 'persons' ? 'persons' : 'total';
+  renderInvoiceModal();
+  openModal('invoiceModal');
+  const body = $('#invoiceModal .modal-body');
+  if (body) body.scrollTop = 0;
+}
+
+function renderInvoiceModal() {
+  const o = invOrder;
+  if (!o) return;
+  const groups = splitGroups(o);
+  const hasPeople = groups.length > 1 || (o.people && o.people.length > 0);
   $('#invTitle').textContent = 'فاتورة رقم ' + o.number;
-  $('#invoiceView').innerHTML = receiptHTML(o);
+
+  let body = '';
+  if (hasPeople) {
+    body += '<div class="inv-mode">' +
+      '<button data-invmode="total" class="' + (invMode === 'total' ? 'active' : '') + '">فاتورة إجمالية</button>' +
+      '<button data-invmode="persons" class="' + (invMode === 'persons' ? 'active' : '') + '">فاتورة لكل شخص</button>' +
+      '</div>';
+  }
+  if (invMode === 'persons' && groups.length) {
+    groups.forEach((g) => {
+      body += '<div class="person-receipt-wrap"><div class="pr-label">• ' + esc(g.name) + '</div>' + receiptHTML(o, { person: g }) + '</div>';
+    });
+  } else {
+    body += receiptHTML(o);
+  }
+  $('#invoiceView').innerHTML = body;
+  $$('#invoiceView [data-invmode]').forEach((b) => b.addEventListener('click', () => {
+    invMode = b.dataset.invmode;
+    renderInvoiceModal();
+  }));
+
   const acts = $('#invoiceActions');
   acts.innerHTML = '';
-
   const mk = (label, cls, fn, icon) => {
     const b = document.createElement('button');
     b.className = 'btn ' + cls;
@@ -527,19 +589,18 @@ function showInvoice(o, fresh) {
   const icShare = '<svg viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 8 5-5 5 5"/><path d="M5 14v6h14v-6"/></svg>';
   const icPrint = '<svg viewBox="0 0 24 24"><path d="M6 9V3h12v6"/><path d="M6 18H4v-6h16v6h-2"/><path d="M6 14h12v7H6z"/></svg>';
 
-  mk('واتساب / مشاركة', 'btn-gold', () => shareInvoice(o), icShare);
-  mk('تحميل صورة', 'btn-ghost', () => downloadInvoice(o));
-  mk('طباعة', 'btn-ghost', () => printInvoice(o), icPrint);
-
-  if (fresh) {
-    mk('طلب جديد', 'btn-green', () => { closeModal('invoiceModal'); closeCart(); });
+  if (invMode === 'persons' && groups.length) {
+    mk('واتساب / مشاركة', 'btn-gold', () => sharePerPerson(o), icShare);
+    mk('تحميل صورة', 'btn-ghost', () => downloadPerPerson(o));
+    mk('طباعة', 'btn-ghost', () => printInvoice(o, { persons: true }), icPrint);
   } else {
-    mk('استرجاع الطلب', 'btn-green', () => restoreOrder(o));
+    mk('واتساب / مشاركة', 'btn-gold', () => shareInvoice(o), icShare);
+    mk('تحميل صورة', 'btn-ghost', () => downloadInvoice(o));
+    mk('طباعة', 'btn-ghost', () => printInvoice(o), icPrint);
   }
-
-  openModal('invoiceModal');
-  const body = $('#invoiceModal .modal-body');
-  if (body) body.scrollTop = 0;
+  if (groups.length > 1) mk('تقسيم الحساب', 'btn-ghost', () => { closeModal('invoiceModal'); openSplitView(o); });
+  if (invFresh) mk('طلب جديد', 'btn-green', () => { closeModal('invoiceModal'); closeCart(); });
+  else mk('استرجاع الطلب', 'btn-green', () => restoreOrder(o));
 }
 
 function restoreOrder(o) {
@@ -552,6 +613,8 @@ function restoreOrder(o) {
     d.servicePct = num(o.servicePct);
     d.delivery = num(o.delivery);
     d.discount = num(o.discount);
+    d.people = (o.people || []).map((p) => ({ ...p }));
+    d.activePerson = null;
     d.lines = o.lines.map((l) => ({ ...l }));
     state.draft = d;
     saveNow();
@@ -752,23 +815,32 @@ async function shareInvoice(o) {
   setTimeout(() => { window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank'); }, 800);
 }
 
-function printInvoice(o) {
+function printBlockHTML(o, person) {
   const S = state.settings;
-  const rows = o.lines.map((l) =>
+  const lines = person ? person.lines : o.lines;
+  const rows = lines.map((l) =>
     '<tr><td>' + esc(l.name) + (l.variant ? ' (' + esc(l.variant) + ')' : '') +
     (l.note ? '<div class="p-note">• ' + esc(l.note) + '</div>' : '') +
     '</td><td class="c">' + l.qty + '</td><td class="n">' + money(l.price) + '</td><td class="n">' + money(l.price * l.qty) + '</td></tr>'
   ).join('');
 
-  let tot = '<div class="p-row"><span>المجموع الفرعي</span><span>' + money(o.subtotal) + '</span></div>';
-  if (o.service) tot += '<div class="p-row"><span>خدمة ' + money(o.servicePct) + '%</span><span>' + money(o.service) + '</span></div>';
-  if (o.delivery) tot += '<div class="p-row"><span>توصيل</span><span>' + money(o.delivery) + '</span></div>';
-  if (o.discount) tot += '<div class="p-row"><span>خصم</span><span>− ' + money(o.discount) + '</span></div>';
+  let tot = '<div class="p-row"><span>المجموع الفرعي</span><span>' + money(person ? person.sub : o.subtotal) + '</span></div>';
+  if (person) {
+    if (person.service) tot += '<div class="p-row"><span>خدمة (حصته)</span><span>' + money(person.service) + '</span></div>';
+    if (person.delivery) tot += '<div class="p-row"><span>توصيل (حصته)</span><span>' + money(person.delivery) + '</span></div>';
+    if (person.discount) tot += '<div class="p-row"><span>خصم (حصته)</span><span>-' + money(person.discount) + '</span></div>';
+  } else {
+    if (o.service) tot += '<div class="p-row"><span>خدمة ' + money(o.servicePct) + '%</span><span>' + money(o.service) + '</span></div>';
+    if (o.delivery) tot += '<div class="p-row"><span>توصيل</span><span>' + money(o.delivery) + '</span></div>';
+    if (o.discount) tot += '<div class="p-row"><span>خصم</span><span>-' + money(o.discount) + '</span></div>';
+  }
+  const net = person ? person.total : o.net;
 
-  $('#invoicePrint').innerHTML =
+  return '<div class="p-block">' +
     '<div class="p-top"><div class="p-name">' + esc(S.name) + '</div>' +
     (S.tagline ? '<div class="p-tag">' + esc(S.tagline) + '</div>' : '') +
     ((S.phone || S.address) ? '<div class="p-tag">' + esc([S.phone, S.address].filter(Boolean).join(' · ')) + '</div>' : '') +
+    (person ? '<div class="p-tag">حساب: ' + esc(person.name) + '</div>' : '') +
     '</div>' +
     '<div class="p-row"><span>فاتورة #' + o.number + '</span><span>' + fmtDate(o.ts) + ' ' + fmtTime(o.ts) + '</span></div>' +
     '<div class="p-row"><span>' + esc(orderMetaLine(o)) + '</span><span></span></div>' +
@@ -776,9 +848,15 @@ function printInvoice(o) {
     '<hr class="p-hr">' +
     '<table><thead><tr><th>الصنف</th><th style="text-align:center">كمية</th><th style="text-align:left">سعر</th><th style="text-align:left">إجمالي</th></tr></thead><tbody>' + rows + '</tbody></table>' +
     '<hr class="p-hr">' + tot +
-    '<div class="p-net"><span>الصافي</span><span>' + money(o.net) + ' ' + esc(o.currency || S.currency) + '</span></div>' +
-    '<div class="p-foot">شكراً لزيارتكم<br>' + esc(S.name) + '</div>';
+    '<div class="p-net"><span>' + (person ? 'إجمالي ' + esc(person.name) : 'الصافي') + '</span><span>' + money(net) + ' ' + esc(o.currency || S.currency) + '</span></div>' +
+    '<div class="p-foot">' + (person ? 'جزء من فاتورة #' + o.number + ' — إجمالي الفاتورة ' + money(o.net) : 'شكراً لزيارتكم<br>' + esc(S.name)) + '</div>' +
+    '</div>';
+}
 
+function printInvoice(o, opts) {
+  const groups = (opts && opts.persons) ? splitGroups(o) : null;
+  const blocks = groups && groups.length ? groups.map((g) => printBlockHTML(o, g)) : [printBlockHTML(o, null)];
+  $('#invoicePrint').innerHTML = blocks.join('<div class="p-break"></div>');
   setTimeout(() => window.print(), 60);
 }
 
@@ -817,6 +895,7 @@ function renderHistory() {
       '<div class="or-no"><b dir="ltr">#' + o.number + '</b><span>' + fmtTime(o.ts) + '</span></div>' +
       '<div class="or-main">' +
       '<div class="or-top"><span class="badge' + badgeCls + '">' + esc(TYPE_AR[o.type] || '') + '</span>' +
+      ((o.people && o.people.length) ? '<span class="badge">مقسّم ' + o.people.length + '</span>' : '') +
       (o.table ? '<span>' + esc('ترابيزة ' + o.table) + '</span>' : '') +
       (o.customer && o.customer.name ? '<span>' + esc(o.customer.name) + '</span>' : '') + '</div>' +
       '<div class="or-sub">' + o.lines.length + ' صنف · ' + o.lines.reduce((a, l) => a + l.qty, 0) + ' قطعة · إجمالي ' + money(o.subtotal) + '</div>' +
@@ -892,6 +971,7 @@ function renderSales() {
       b.innerHTML =
         '<div class="or-no"><b dir="ltr">#' + o.number + '</b><span>' + fmtTime(o.ts) + '</span></div>' +
         '<div class="or-main"><div class="or-top"><span class="badge">' + esc(TYPE_AR[o.type]) + '</span>' +
+        ((o.people && o.people.length) ? '<span class="badge">مقسّم ' + o.people.length + '</span>' : '') +
         (o.table ? '<span>' + esc('ترابيزة ' + o.table) + '</span>' : '') +
         (o.customer && o.customer.name ? '<span>' + esc(o.customer.name) + '</span>' : '') + '</div>' +
         '<div class="or-sub">' + o.lines.length + ' صنف · إجمالي ' + money(o.subtotal) + '</div></div>' +
@@ -1197,6 +1277,11 @@ function init() {
     toast('تمت إضافة القسم');
   });
 
+  $('#btnOpenSplit').addEventListener('click', () => openSplitView('draft'));
+  $('#btnSaveRename').addEventListener('click', saveRename);
+  $('#btnDeletePerson').addEventListener('click', () => deletePerson(renameTarget));
+  $('#renameInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') saveRename(); });
+
   $('#btnSaveSettings').addEventListener('click', saveSettings);
   $('#btnExport').addEventListener('click', exportBackup);
   $('#importFile').addEventListener('change', (e) => {
@@ -1224,6 +1309,372 @@ function init() {
       navigator.serviceWorker.register('./sw.js').catch(() => { });
     });
   }
+}
+
+
+/* ===================== تقسيم الحساب ===================== */
+function personName(id) {
+  const d = draft();
+  if (!id) return 'الكل';
+  const p = (d.people || []).find((x) => x.id === id);
+  return p ? p.name : 'الكل';
+}
+
+function renderPeopleBar() {
+  const d = draft();
+  if (!d.people) d.people = [];
+  const wrap = $('#peopleChips');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+
+  const all = document.createElement('button');
+  all.className = 'pchip' + (d.activePerson ? '' : ' active');
+  all.textContent = 'الكل';
+  all.addEventListener('click', () => { d.activePerson = null; save(); renderPeopleBar(); });
+  wrap.appendChild(all);
+
+  d.people.forEach((p) => {
+    const n = d.lines.filter((l) => l.personId === p.id).length;
+    const b = document.createElement('button');
+    b.className = 'pchip' + (d.activePerson === p.id ? ' active' : '');
+    b.innerHTML = '<span>' + esc(p.name) + '</span>';
+    b.addEventListener('click', () => {
+      d.activePerson = p.id;
+      save();
+      renderPeopleBar();
+      toast('الأصناف الجديدة هتتحسب على ' + p.name);
+    });
+    wrap.appendChild(b);
+  });
+
+  const add = document.createElement('button');
+  add.className = 'pchip add';
+  add.textContent = '+ شخص';
+  add.addEventListener('click', addPerson);
+  wrap.appendChild(add);
+
+  const un = d.lines.filter((l) => !l.personId).length;
+  const hint = $('#pbHint');
+  if (hint) hint.textContent = d.people.length ? (un ? un + ' صنف على «الكل»' : 'كله متوزّع') : '';
+  const view = $('#btnOpenSplit');
+  if (view) view.style.display = d.people.length ? '' : 'none';
+}
+
+function addPerson() {
+  const d = draft();
+  if (!d.people) d.people = [];
+  const used = {};
+  d.people.forEach((p) => { used[p.name] = true; });
+  let n = d.people.length + 1;
+  while (used['شخص ' + n]) n++;
+  const p = { id: uid('p'), name: 'شخص ' + n };
+  d.people.push(p);
+  d.activePerson = p.id;
+  save();
+  renderCart();
+  toast('اتضاف شخص «' + p.name + '» — الأصناف الجديدة عليه');
+}
+
+function openPersonPicker(idx) {
+  const d = draft();
+  const line = d.lines[idx];
+  if (!line) return;
+  const wrap = $('#personPicker');
+  wrap.innerHTML = '';
+  const opts = [{ id: null, name: 'الكل (بدون تخصيص)' }].concat(d.people || []);
+  opts.forEach((p, i) => {
+    const b = document.createElement('button');
+    b.className = 'pp-btn' + ((line.personId || null) === p.id ? ' on' : '');
+    b.innerHTML = '<span class="pp-dot">' + (p.id ? (i) : '•') + '</span><span>' + esc(p.name) + '</span>';
+    b.addEventListener('click', () => {
+      line.personId = p.id;
+      save();
+      closeModal('personModal');
+      renderCart();
+      if ($('#splitModal').classList.contains('open')) openSplitView('draft');
+    });
+    wrap.appendChild(b);
+  });
+  openModal('personModal');
+}
+
+function draftAsOrder() {
+  const d = draft();
+  const t = totals();
+  return {
+    number: state.settings.counter,
+    ts: Date.now(),
+    type: d.type,
+    table: d.table,
+    customer: { name: d.name, phone: d.phone, address: d.address },
+    people: (d.people || []).map((p) => ({ ...p })),
+    lines: d.lines,
+    subtotal: t.sub,
+    servicePct: num(d.servicePct),
+    service: t.svc,
+    delivery: t.del,
+    discount: t.dis,
+    net: t.net,
+    currency: currency()
+  };
+}
+
+function splitGroups(o) {
+  const people = (o && o.people) || [];
+  const lines = (o && o.lines) || [];
+  if (!lines.length) return [];
+  const map = new Map();
+  people.forEach((p) => map.set(p.id, { id: p.id, name: p.name, lines: [], sub: 0 }));
+  const un = { id: null, name: 'الكل (بدون تخصيص)', lines: [], sub: 0 };
+  lines.forEach((l) => {
+    const g = (l.personId && map.get(l.personId)) || un;
+    g.lines.push(l);
+    g.sub += num(l.price) * num(l.qty);
+  });
+  const groups = [];
+  people.forEach((p) => { const g = map.get(p.id); if (g.lines.length) groups.push(g); });
+  if (un.lines.length) groups.push(un);
+
+  const totalSub = groups.reduce((a, g) => a + g.sub, 0) || 1;
+  const svc = num(o.service), del = num(o.delivery), dis = num(o.discount);
+  let aS = 0, aD = 0, aX = 0;
+  groups.forEach((g, i) => {
+    g.sub = r2(g.sub);
+    const w = g.sub / totalSub;
+    const last = i === groups.length - 1;
+    g.service = last ? r2(svc - aS) : r2(svc * w);
+    g.delivery = last ? r2(del - aD) : r2(del * w);
+    g.discount = last ? r2(dis - aX) : r2(dis * w);
+    aS += g.service; aD += g.delivery; aX += g.discount;
+    g.total = r2(g.sub + g.service + g.delivery - g.discount);
+  });
+  return groups;
+}
+
+function splitNoteHTML(o) {
+  const cur = o.currency || currency();
+  const bits = ['الخدمة (' + money(num(o.servicePct)) + '%)'];
+  if (num(o.delivery)) bits.push('التوصيل');
+  if (num(o.discount)) bits.push('الخصم');
+  return '<div class="split-note">' + bits.join(' و') +
+    ' بيتوزّعوا على الأفراد بنسبة قيمة طلب كل واحد فيهم — اللي طلب أكتر بيدفع حصته أكتر.<br>مجموع حصص الأفراد = <b>' +
+    money(o.net) + ' ' + esc(cur) + '</b> = صافي الفاتورة.</div>';
+}
+
+function splitCardHTML(g, o, editable) {
+  const rows = g.lines.map((l) =>
+    '<div class="sp-line"><span class="sl-n">' + esc(l.name) + (l.variant ? ' <span class="v">' + esc(l.variant) + '</span>' : '') + '</span>' +
+    '<span class="sl-q">' + l.qty + '×</span><span class="sl-p">' + money(l.price * l.qty) + '</span></div>'
+  ).join('');
+  let tot = '<div class="sp-row"><span>المجموع الفرعي</span><b>' + money(g.sub) + '</b></div>';
+  if (g.service) tot += '<div class="sp-row"><span>الخدمة (حصته)</span><b>' + money(g.service) + '</b></div>';
+  if (g.delivery) tot += '<div class="sp-row"><span>التوصيل (حصته)</span><b>' + money(g.delivery) + '</b></div>';
+  if (g.discount) tot += '<div class="sp-row"><span>الخصم (حصته)</span><b><bdi dir="ltr">−' + money(g.discount) + '</bdi></b></div>';
+  return '<div class="split-card">' +
+    '<div class="sp-head"><span class="sp-name">' + esc(g.name) + '</span>' +
+    (editable && g.id ? '<button class="sp-edit" data-rename="' + esc(g.id) + '" aria-label="تعديل الاسم"><svg viewBox="0 0 24 24"><path d="M4 20h4L20 8l-4-4L4 16v4Z"/></svg></button>' : '') +
+    '<span class="sp-total">' + money(g.total) + '</span></div>' +
+    '<div class="sp-lines">' + rows + '</div>' +
+    '<div class="sp-totals">' + tot + '</div>' +
+    '<div class="sp-net"><span>إجمالي ' + esc(g.name) + '</span><b>' + money(g.total) + ' ' + esc(o.currency || currency()) + '</b></div>' +
+    '</div>';
+}
+
+let splitTarget = null;
+
+function openSplitView(target) {
+  const o = (target === 'draft') ? draftAsOrder() : target;
+  splitTarget = target;
+  const groups = splitGroups(o);
+  if (!groups.length) { toast('ضيف أصناف الأول'); return; }
+  const editable = (target === 'draft');
+  $('#splitBody').innerHTML = splitNoteHTML(o) + groups.map((g) => splitCardHTML(g, o, editable)).join('');
+  if (editable) {
+    $$('#splitBody [data-rename]').forEach((b) => b.addEventListener('click', () => renamePerson(b.dataset.rename)));
+  }
+  const acts = $('#splitActions');
+  acts.innerHTML = '';
+  const mk = (label, cls, fn) => {
+    const b = document.createElement('button');
+    b.className = 'btn ' + cls;
+    b.textContent = label;
+    b.addEventListener('click', fn);
+    acts.appendChild(b);
+  };
+  if (editable) {
+    mk('إصدار الفواتير', 'btn-gold', () => { closeModal('splitModal'); makeInvoice('persons'); });
+  } else {
+    mk('فواتير الأفراد', 'btn-gold', () => { closeModal('splitModal'); showInvoice(o, false, 'persons'); });
+    mk('طباعة للكل', 'btn-ghost', () => printInvoice(o, { persons: true }));
+  }
+  mk('إغلاق', 'btn-ghost', () => closeModal('splitModal'));
+  openModal('splitModal');
+}
+
+let renameTarget = null;
+
+function renamePerson(id) {
+  const p = (draft().people || []).find((x) => x.id === id);
+  if (!p) return;
+  renameTarget = id;
+  $('#renameInput').value = p.name;
+  openModal('renameModal');
+  setTimeout(() => $('#renameInput').focus(), 130);
+}
+
+function saveRename() {
+  const p = (draft().people || []).find((x) => x.id === renameTarget);
+  const v = $('#renameInput').value.trim();
+  if (p && v) { p.name = v; save(); }
+  closeModal('renameModal');
+  renderCart();
+  if ($('#splitModal').classList.contains('open')) openSplitView('draft');
+}
+
+function deletePerson(id) {
+  const d = draft();
+  const p = (d.people || []).find((x) => x.id === id);
+  if (!p) return;
+  const n = d.lines.filter((l) => l.personId === id).length;
+  const doIt = () => {
+    d.people = d.people.filter((x) => x.id !== id);
+    d.lines.forEach((l) => { if (l.personId === id) l.personId = null; });
+    if (d.activePerson === id) d.activePerson = null;
+    save();
+    closeModal('renameModal');
+    renderCart();
+    if ($('#splitModal').classList.contains('open')) openSplitView('draft');
+    toast('اتحذف ' + p.name);
+  };
+  if (n) askConfirm('حذف «' + p.name + '»؟ الـ' + n + ' صنف بتوعه هيرجعوا على «الكل».', () => { closeModal('confirmModal'); doIt(); });
+  else doIt();
+}
+
+/* ---------- فواتير الأفراد كصورة ---------- */
+function drawPersonBlock(ctx, o, g, W, y0) {
+  const S = state.settings;
+  const cur = o.currency || S.currency;
+  const PAD = 36, R = W - PAD;
+  const FONT = 'Cairo, "Noto Kufi Arabic", Tahoma, sans-serif';
+  const T = (str, x, y, opt) => {
+    const o2 = opt || {};
+    ctx.direction = o2.dir || 'rtl';
+    ctx.textAlign = o2.align || 'right';
+    ctx.fillStyle = o2.color || '#11201a';
+    ctx.font = (o2.weight || 700) + ' ' + (o2.size || 15) + 'px ' + FONT;
+    ctx.fillText(String(str), x, y);
+  };
+  ctx.textBaseline = 'middle';
+
+  let y = y0;
+  const headH = 104;
+  ctx.fillStyle = '#0b3d2e'; ctx.fillRect(0, y, W, headH);
+  ctx.fillStyle = '#d9b45b'; ctx.fillRect(0, y + headH - 4, W, 4);
+  T(S.name, W / 2, y + 40, { size: 30, weight: 800, color: '#f1d79b', align: 'center' });
+  T('حساب: ' + g.name, W / 2, y + 76, { size: 17, weight: 700, color: '#c8dcd2', align: 'center' });
+  y += headH + 28;
+
+  T('فاتورة رقم #' + o.number, R, y, { size: 16, weight: 900, color: '#0b3d2e' });
+  T(fmtDate(o.ts) + '  —  ' + fmtTime(o.ts), PAD, y, { size: 12.5, weight: 600, color: '#6c7b72', align: 'left', dir: 'ltr' });
+  y += 24;
+  T(orderMetaLine(o), R, y, { size: 12.5, weight: 700, color: '#6c7b72' });
+  y += 18;
+  ctx.save(); ctx.setLineDash([6, 5]); ctx.strokeStyle = '#ded7c4'; ctx.lineWidth = 1.3;
+  ctx.beginPath(); ctx.moveTo(PAD, y); ctx.lineTo(R, y); ctx.stroke(); ctx.restore();
+  y += 22;
+
+  T('الصنف', R, y, { size: 12, weight: 800, color: '#a3801f' });
+  T('الكمية', 150, y, { size: 12, weight: 800, color: '#a3801f', align: 'center' });
+  T('الإجمالي', PAD, y, { size: 12, weight: 800, color: '#a3801f', align: 'left' });
+  y += 20;
+
+  g.lines.forEach((l) => {
+    T(l.name + (l.variant ? ' (' + l.variant + ')' : ''), R, y + 14, { size: 14.5, weight: 700 });
+    T('×' + l.qty, 150, y + 14, { size: 13.5, weight: 800, color: '#0b3d2e', align: 'center', dir: 'ltr' });
+    T(money(l.price * l.qty), PAD, y + 14, { size: 14.5, weight: 900, color: '#0b3d2e', align: 'left' });
+    y += 30;
+    ctx.save(); ctx.strokeStyle = '#eee7d6'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(PAD, y - 6); ctx.lineTo(R, y - 6); ctx.stroke(); ctx.restore();
+  });
+
+  y += 16;
+  const rows = [['المجموع الفرعي', money(g.sub)]];
+  if (g.service) rows.push(['الخدمة (حصته)', money(g.service)]);
+  if (g.delivery) rows.push(['التوصيل (حصته)', money(g.delivery)]);
+  if (g.discount) rows.push(['الخصم (حصته)', '-' + money(g.discount)]);
+  const boxH = rows.length * 28 + 16;
+  roundRect(ctx, PAD, y, W - PAD * 2, boxH, 11, '#f8f5ec');
+  let ty = y + 22;
+  rows.forEach((r) => {
+    T(r[0], R - 16, ty, { size: 13.5, weight: 700, color: '#33443b' });
+    T(r[1], PAD + 16, ty, { size: 13.5, weight: 900, color: '#11201a', align: 'left', dir: 'ltr' });
+    ty += 28;
+  });
+  y += boxH + 12;
+
+  roundRect(ctx, PAD, y, W - PAD * 2, 52, 11, '#0b3d2e');
+  T('إجمالي ' + g.name, R - 18, y + 26, { size: 15, weight: 800, color: '#f1d79b' });
+  T(money(g.total) + ' ' + cur, PAD + 18, y + 26, { size: 21, weight: 900, color: '#f1d79b', align: 'left' });
+  y += 52 + 20;
+
+  T('جزء من فاتورة #' + o.number + ' — إجمالي الفاتورة ' + money(o.net) + ' ' + cur, W / 2, y, { size: 11.5, weight: 600, color: '#6c7b72', align: 'center' });
+  y += 24;
+  return y;
+}
+
+function perPersonCanvas(o) {
+  const W = 820, GAP = 26;
+  const groups = splitGroups(o);
+  const scratch = document.createElement('canvas').getContext('2d');
+  let y = 0;
+  const offsets = [], heights = [];
+  groups.forEach((g) => {
+    const end = drawPersonBlock(scratch, o, g, W, y);
+    offsets.push(y);
+    heights.push(end - y);
+    y = end + GAP;
+  });
+  const H = Math.max(1, y - GAP);
+  const dpr = 2;
+  const c = document.createElement('canvas');
+  c.width = W * dpr; c.height = H * dpr;
+  const ctx = c.getContext('2d');
+  ctx.scale(dpr, dpr);
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
+  groups.forEach((g, i) => {
+    drawPersonBlock(ctx, o, g, W, offsets[i]);
+    if (i < groups.length - 1) {
+      ctx.fillStyle = '#eef2ef';
+      ctx.fillRect(0, offsets[i] + heights[i], W, GAP);
+    }
+  });
+  return c;
+}
+
+async function downloadPerPerson(o) {
+  await ensureFonts();
+  const blob = await canvasBlob(perPersonCanvas(o));
+  if (!blob) { toast('مشكلة في توليد الصورة'); return; }
+  downloadBlob(blob, 'فواتير-' + o.number + '.png');
+  toast('تم تحميل فواتير الأفراد');
+}
+
+async function sharePerPerson(o) {
+  await ensureFonts();
+  const blob = await canvasBlob(perPersonCanvas(o));
+  if (!blob) { toast('مشكلة في توليد الصورة'); return; }
+  const file = new File([blob], 'فواتير-' + o.number + '.png', { type: 'image/png' });
+  const groups = splitGroups(o);
+  const text = 'فواتير ' + state.settings.name + ' — رقم #' + o.number + '\n' +
+    groups.map((g) => g.name + ': ' + money(g.total) + ' ' + (o.currency || currency())).join('\n') +
+    '\nالإجمالي: ' + money(o.net) + ' ' + (o.currency || currency());
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], text: text }); return; }
+    catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  downloadBlob(blob, 'فواتير-' + o.number + '.png');
+  toast('نزّلنا صورة الفواتير — الصقها في واتساب');
+  setTimeout(() => { window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank'); }, 800);
 }
 
 document.addEventListener('DOMContentLoaded', init);
