@@ -39,6 +39,7 @@
       <span class="chip net-chip off" id="netChip">جارٍ الاتصال…</span>
       <span class="chip" id="clock">--:--</span>
       <span class="chip chip-gold" id="nextNoChip">فاتورة #1001</span>
+      <button class="chip lock-chip" id="lockNow" hidden title="قفل الكاشير">قفل</button>
     </div>
   </header>
 
@@ -315,6 +316,29 @@
 </div>
 
 <!-- ===================== شاشة العميل: اطلب لنفسك ===================== -->
+
+<div class="lock" id="lockScreen" hidden>
+  <div class="lock-card">
+    <div class="lock-mark" aria-hidden="true">
+      <svg viewBox="0 0 48 48" width="42" height="42" role="img">
+        <rect x="3" y="17" width="42" height="6" rx="3" fill="#f1d79b"/>
+        <path d="M7 24h34c0 10.5-7.6 18-17 18S7 34.5 7 24Z" fill="#d9b45b"/>
+        <path d="M12 28h24c-1.6 6.4-6.6 10-12 10s-10.4-3.6-12-10Z" fill="#0b3d2e" opacity=".22"/>
+      </svg>
+    </div>
+    <h2 class="lock-title" id="lockTitle">قفل الكاشير</h2>
+    <p class="lock-sub" id="lockSub">ادخل الرقم السري</p>
+    <input class="lock-input" id="lockPin" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="6" placeholder="••••" aria-label="الرقم السري" />
+    <input class="lock-input" id="lockPin2" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="6" placeholder="تأكيد الرقم" aria-label="تأكيد الرقم السري" hidden />
+    <div class="lock-err" id="lockErr" hidden></div>
+    <button class="btn btn-gold lock-btn" id="lockBtn">دخول</button>
+    <button class="lock-link" id="lockForgot">نسيت الرقم؟</button>
+    <button class="btn lock-btn lock-danger" id="lockReset" hidden>تأكيد إعادة التعيين</button>
+    <button class="lock-link" id="lockCancel" hidden>رجوع</button>
+    <p class="lock-note" id="lockNote" hidden>هيتشال الرقم السري من الجهاز فقط. الطلبات والسجل ومبيعات اليوم مش هيتأثروا.</p>
+  </div>
+</div>
+
 <div id="customerApp" class="cust" hidden>
   <header class="cust-head">
     <span class="brand-mark" aria-hidden="true">

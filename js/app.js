@@ -1193,6 +1193,16 @@ function init() {
   state = loadState();
   if (!state.draft) state.draft = newDraft();
   if (isCustomerMode()) { initCustomer(); return; }
+  /* بوابة القفل: أول تشغيل بيطلب رقم سري، وبعدها كل فتح للكاشير بيطلب الرقم */
+  cashierGate(function () {
+    bootCashier();
+    lockWire();
+  });
+}
+
+function bootCashier() {
+  state = loadState();
+  if (!state.draft) state.draft = newDraft();
 
   // خلفية المودال/الشيت
   const bd = document.createElement('div');
@@ -2314,5 +2324,179 @@ function printQRs() {
   $('#qrPrint').innerHTML = html;
   setTimeout(() => window.print(), 90);
 }
+
+
+/* ===================== قفل الكاشير (PIN) ===================== */
+const PIN_KEY = 'wameen_pin_v1';
+const IDLE_MS = 5 * 60 * 1000; /* قفل تلقائي بعد 5 دقايق سكون */
+let lockMode = 'unlock';
+let lockDone = null;
+let idleTimer = null;
+let isLocked = false;
+
+function pinRead() {
+  try {
+    const v = JSON.parse(localStorage.getItem(PIN_KEY) || 'null');
+    return (v && v.hash && v.salt) ? v : null;
+  } catch (e) { return null; }
+}
+
+function hexBytes(hex) {
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.substr(i * 2, 2), 16);
+  return out;
+}
+
+function bufHex(buf) {
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function pinHash(pin, saltHex, iter) {
+  const rounds = iter || 120000;
+  if (window.crypto && crypto.subtle && crypto.subtle.importKey) {
+    const enc = new TextEncoder();
+    return crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveBits'])
+      .then((key) => crypto.subtle.deriveBits({ name: 'PBKDF2', salt: hexBytes(saltHex), iterations: rounds, hash: 'SHA-256' }, key, 256))
+      .then(bufHex);
+  }
+  /* بديل بسيط لو المتصفح مش بيدعم crypto.subtle (فتح على http مش آمن) */
+  let h1 = 0x811c9dc5 >>> 0, h2 = 0x01000193 >>> 0;
+  const s = saltHex + '|' + pin;
+  for (let i = 0; i < s.length; i++) {
+    h1 = Math.imul(h1 ^ s.charCodeAt(i), 16777619) >>> 0;
+    h2 = Math.imul(h2 ^ s.charCodeAt(i), 2654435761) >>> 0;
+  }
+  return Promise.resolve('fnv' + h1.toString(16) + h2.toString(16));
+}
+
+function pinSave(pin) {
+  const salt = bufHex(crypto.getRandomValues(new Uint8Array(16)));
+  return pinHash(pin, salt, 120000).then((hash) => {
+    try { localStorage.setItem(PIN_KEY, JSON.stringify({ salt: salt, hash: hash, iter: 120000, ts: Date.now() })); } catch (e) { }
+  });
+}
+
+function pinCheck(pin) {
+  const rec = pinRead();
+  if (!rec) return Promise.resolve(false);
+  return pinHash(pin, rec.salt, rec.iter).then((h) => h === rec.hash);
+}
+
+function lockShow(mode) {
+  lockMode = mode;
+  isLocked = true;
+  const box = $('#lockScreen');
+  if (!box) return;
+  box.hidden = false;
+  const p1 = $('#lockPin'), p2 = $('#lockPin2'), err = $('#lockErr');
+  const btn = $('#lockBtn'), forgot = $('#lockForgot'), reset = $('#lockReset'), cancel = $('#lockCancel'), note = $('#lockNote');
+  p1.value = ''; p2.value = '';
+  p1.classList.remove('bad'); p2.classList.remove('bad');
+  err.hidden = true; err.textContent = '';
+  if (mode === 'setup') {
+    $('#lockTitle').textContent = 'قفل الكاشير';
+    $('#lockSub').textContent = 'أول تشغيل: اختار رقم سري من 4 لـ 6 أرقام يحمي الكاشير';
+    p2.hidden = false; btn.hidden = false; btn.textContent = 'حفظ الرقم';
+    forgot.hidden = true; reset.hidden = true; cancel.hidden = true; note.hidden = true;
+  } else if (mode === 'forgot') {
+    $('#lockTitle').textContent = 'إعادة تعيين القفل';
+    $('#lockSub').textContent = 'هيتشال الرقم السري من الجهاز وتختار رقم جديد';
+    p1.hidden = true; p2.hidden = true; btn.hidden = true;
+    forgot.hidden = true; reset.hidden = false; cancel.hidden = false; note.hidden = false;
+  } else {
+    $('#lockTitle').textContent = 'قفل الكاشير';
+    $('#lockSub').textContent = 'ادخل الرقم السري عشان تفتح الكاشير';
+    p1.hidden = false; p2.hidden = true; btn.hidden = false; btn.textContent = 'دخول';
+    forgot.hidden = false; reset.hidden = true; cancel.hidden = true; note.hidden = true;
+  }
+  if (mode !== 'forgot') setTimeout(() => { try { p1.focus(); } catch (e) { } }, 60);
+}
+
+function lockHide() {
+  isLocked = false;
+  const box = $('#lockScreen');
+  if (box) box.hidden = true;
+  resetIdle();
+}
+
+function lockErr(msg) {
+  const e = $('#lockErr');
+  if (!e) return;
+  e.textContent = msg;
+  e.hidden = false;
+  const p = $('#lockPin');
+  if (p) { p.classList.add('bad'); try { p.focus(); } catch (er) { } }
+}
+
+function cashierGate(done) {
+  lockDone = done;
+  const rec = pinRead();
+  lockShow(rec ? 'unlock' : 'setup');
+}
+
+function lockWire() {
+  const lk = $('#lockNow');
+  if (lk) { lk.hidden = false; lk.addEventListener('click', lockNow); }
+  ['pointerdown', 'keydown', 'touchstart', 'wheel'].forEach((ev) => {
+    document.addEventListener(ev, resetIdle, { passive: true });
+  });
+  resetIdle();
+}
+
+function resetIdle() {
+  if (isLocked) return;
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(lockNow, IDLE_MS);
+}
+
+function lockNow() {
+  if (isLocked) return;
+  clearTimeout(idleTimer);
+  lockShow('unlock');
+}
+
+function lockSubmit() {
+  const p1 = $('#lockPin'), p2 = $('#lockPin2');
+  const v1 = (p1.value || '').replace(/\D/g, '');
+  if (lockMode === 'setup') {
+    const v2 = (p2.value || '').replace(/\D/g, '');
+    if (v1.length < 4) { lockErr('الرقم لازم يكون 4 أرقام على الأقل'); return; }
+    if (v1 !== v2) { lockErr('الرقمين مش متطابقين'); p2.value = ''; p2.classList.add('bad'); return; }
+    pinSave(v1).then(() => {
+      lockHide();
+      if (typeof lockDone === 'function') { const d = lockDone; lockDone = null; d(); }
+    });
+    return;
+  }
+  if (lockMode === 'unlock') {
+    if (!v1) { lockErr('ادخل الرقم السري'); return; }
+    pinCheck(v1).then((ok) => {
+      if (!ok) { lockErr('الرقم غلط، جرب تاني'); p1.value = ''; return; }
+      lockHide();
+      if (typeof lockDone === 'function') { const d = lockDone; lockDone = null; d(); }
+    });
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const btn = $('#lockBtn'), p1 = $('#lockPin'), p2 = $('#lockPin2');
+  if (btn) btn.addEventListener('click', lockSubmit);
+  [p1, p2].forEach((el) => {
+    if (!el) return;
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); lockSubmit(); } });
+    el.addEventListener('input', (e) => { e.target.value = (e.target.value || '').replace(/\D/g, ''); });
+  });
+  const forgot = $('#lockForgot');
+  if (forgot) forgot.addEventListener('click', () => lockShow('forgot'));
+  const cancel = $('#lockCancel');
+  if (cancel) cancel.addEventListener('click', () => lockShow(pinRead() ? 'unlock' : 'setup'));
+  const reset = $('#lockReset');
+  if (reset) reset.addEventListener('click', () => {
+    try { localStorage.removeItem(PIN_KEY); } catch (e) { }
+    lockDone = lockDone || null;
+    lockShow('setup');
+    toast && toast('اتشال القفل، اختار رقم جديد');
+  });
+});
 
 document.addEventListener('DOMContentLoaded', init);

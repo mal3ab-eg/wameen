@@ -896,3 +896,30 @@ a.btn{text-decoration:none}
 
 .qr-grid.single,.qr-grid:has(.qr-card:only-child){grid-template-columns:minmax(0,1fr);max-width:340px;margin-inline:auto}
 .qr-grid.single .qr-card canvas,.qr-grid:has(.qr-card:only-child) .qr-card canvas{max-width:250px}
+
+/* ===================== قفل الكاشير (PIN) ===================== */
+.lock-chip{background:rgba(255,255,255,.14);color:var(--gold-l);border:1px solid rgba(241,215,155,.45);font-weight:800;cursor:pointer}
+.lock{
+  position:fixed;inset:0;z-index:9000;display:grid;place-items:center;padding:22px;
+  background:radial-gradient(120% 90% at 50% 0%,#0f4c36 0%,#07301f 55%,#04211a 100%);
+}
+.lock[hidden]{display:none}
+.lock-card{
+  width:100%;max-width:340px;background:var(--card);border-radius:20px;padding:22px 20px 18px;
+  box-shadow:var(--sh-2);text-align:center;border-top:4px solid var(--gold);
+}
+.lock-mark{display:flex;justify-content:center;margin-bottom:6px}
+.lock-title{margin:2px 0 4px;font-size:19px;font-weight:900;color:var(--g700)}
+.lock-sub{margin:0 0 14px;font-size:13px;color:var(--muted);line-height:1.6}
+.lock-input{
+  width:100%;height:54px;border:1.5px solid var(--line);border-radius:14px;background:#fbf9f3;
+  text-align:center;font-size:24px;font-weight:900;letter-spacing:.32em;color:var(--g700);
+  margin-bottom:8px;font-family:inherit;
+}
+.lock-input:focus{outline:none;border-color:var(--g500);background:#fff;box-shadow:0 0 0 3px rgba(20,101,74,.12)}
+.lock-input.bad{border-color:var(--red);background:var(--red-bg)}
+.lock-err{font-size:12.5px;font-weight:800;color:var(--red);margin:2px 0 8px}
+.lock-btn{width:100%;margin-top:4px}
+.lock-danger{background:#fdeeec;color:var(--red);border:1.5px solid #f3c9c4}
+.lock-link{display:block;width:100%;margin-top:10px;background:none;border:0;color:var(--muted);font-size:12.5px;font-weight:800;cursor:pointer;text-decoration:underline;font-family:inherit}
+.lock-note{font-size:11.5px;color:var(--muted);line-height:1.7;margin:8px 0 0}
