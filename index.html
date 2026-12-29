@@ -66,6 +66,13 @@
     <section class="view active" id="view-cashier">
       <div class="cashier">
         <div class="menu-col">
+          <div class="incoming-card" id="incomingCard" hidden>
+            <div class="ic-head">
+              <h3>طلبات العملاء</h3>
+              <span class="pill" id="icCount">0</span>
+            </div>
+            <div class="ic-list" id="incomingList"></div>
+          </div>
           <div class="menu-tools">
             <div class="search-wrap">
               <svg viewBox="0 0 24 24" aria-hidden="true" class="search-ico"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>
@@ -193,6 +200,7 @@
         <div class="seg seg-wide" id="adminTabs">
           <button class="seg-btn active" data-panel="items">الأصناف والأسعار</button>
           <button class="seg-btn" data-panel="settings">الإعدادات</button>
+          <button class="seg-btn" data-panel="qr">رموز QR</button>
           <button class="seg-btn" data-panel="backup">نسخة احتياطية</button>
         </div>
 
@@ -256,12 +264,29 @@
               <label class="field"><span>العملة</span><input id="setCurrency" type="text" placeholder="ج.م" /></label>
               <label class="field"><span>نسبة الخدمة الافتراضية %</span><input id="setService" type="number" inputmode="decimal" min="0" max="100" step="0.5" /></label>
               <label class="field"><span>رسوم التوصيل الافتراضية</span><input id="setDelivery" type="number" inputmode="decimal" min="0" step="1" /></label>
+              <label class="field"><span>رقم واتساب استقبال طلبات العملاء</span><input id="setWhatsapp" type="tel" inputmode="tel" placeholder="01202118509" /></label>
               <label class="field"><span>رقم الفاتورة القادم</span><input id="setCounter" type="number" inputmode="numeric" min="1" step="1" /></label>
             </div>
             <div class="card-foot">
               <button class="btn btn-gold" id="btnSaveSettings">حفظ الإعدادات</button>
             </div>
           </div>
+        </div>
+
+        <div class="admin-panel" id="panel-qr">
+          <div class="card">
+            <div class="card-head"><h3>رموز QR للترابيزات</h3></div>
+            <p class="hint">كل رمز بيفتح شاشة «اطلب لنفسك» ورقم الترابيزة متسجّل جاهز فيها، والعميل يختار طلبه ويبعته واتساب. اطبعهم وحط رمز على كل ترابيزة.</p>
+            <div class="form-grid form-grid-2">
+              <label class="field"><span>عدد الترابيزات</span><input id="qrCount" type="number" inputmode="numeric" min="1" max="60" value="12" /></label>
+              <div class="field field-btn"><button class="btn btn-green" id="btnMakeQR">توليد الرموز</button></div>
+            </div>
+            <div class="btn-row" style="margin-top:10px">
+              <button class="btn btn-ghost" id="btnPrintQR">طباعة كل الرموز</button>
+              <a class="btn btn-ghost" id="btnPreviewCust" target="_blank" rel="noopener">معاينة شاشة العميل</a>
+            </div>
+          </div>
+          <div class="qr-grid" id="qrGrid"></div>
         </div>
 
         <div class="admin-panel" id="panel-backup">
@@ -288,6 +313,71 @@
     </section>
 
   </main>
+</div>
+
+<!-- ===================== شاشة العميل: اطلب لنفسك ===================== -->
+<div id="customerApp" class="cust" hidden>
+  <header class="cust-head">
+    <span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 48 48" width="34" height="34">
+        <rect x="3" y="17" width="42" height="6" rx="3" fill="#f1d79b"/>
+        <path d="M7 24h34c0 10.5-7.6 18-17 18S7 34.5 7 24Z" fill="#d9b45b"/>
+        <circle cx="16" cy="12" r="2.6" fill="#f1d79b" opacity=".9"/>
+        <circle cx="24" cy="8.5" r="2.6" fill="#f1d79b" opacity=".75"/>
+        <circle cx="32" cy="12" r="2.6" fill="#f1d79b" opacity=".9"/>
+      </svg>
+    </span>
+    <span class="brand-text">
+      <strong id="custBrand">ومين الكشري</strong>
+      <small>اطلب لنفسك</small>
+    </span>
+  </header>
+
+  <div class="cust-body" id="custBody">
+    <div class="cust-card">
+      <label class="field"><span>اسمك</span><input id="custNameInput" type="text" placeholder="اكتب اسمك" /></label>
+      <label class="field" id="custTableWrap"><span>رقم الترابيزة</span><input id="custTableInput" type="number" inputmode="numeric" placeholder="مثال: 5" /></label>
+      <div class="cust-takeaway" id="custTakeawayNote" hidden>تيك أواي / دليفري</div>
+    </div>
+    <div class="sec-chips" id="custChips"></div>
+    <div class="menu-sections" id="custMenu"></div>
+  </div>
+
+  <div class="cust-bar" id="custBar">
+    <button class="cart-bar-info" id="custBarOpen" type="button">
+      <span class="cart-bar-count" id="custBarCount">0 صنف</span>
+      <span class="cart-bar-total" id="custBarTotal">0</span>
+    </button>
+    <button class="btn btn-gold cart-bar-btn" id="custBarBtn" type="button">الطلب</button>
+  </div>
+
+  <aside class="cart-col" id="custSheet" aria-label="طلبك">
+    <div class="sheet-grip" aria-hidden="true"></div>
+    <div class="cart-head">
+      <h2>طلبك</h2>
+      <span class="pill" id="custWho">—</span>
+      <button class="icon-btn cart-close" id="custSheetClose" aria-label="إغلاق" style="display:flex">✕</button>
+    </div>
+    <div class="cart-scroll"><div class="cart-lines" id="custLines"></div></div>
+    <div class="cart-totals">
+      <div class="t-row"><span>إجمالي الأصناف</span><b id="custSub">0</b></div>
+      <div class="t-net"><span>الإجمالي</span><b id="custNet">0</b></div>
+    </div>
+    <div class="cart-actions">
+      <button class="btn btn-gold btn-lg" id="btnSendOrder" style="flex:1">إرسال الطلب على واتساب</button>
+    </div>
+  </aside>
+
+  <div class="cust-sent" id="custSent" hidden>
+    <div class="cs-card">
+      <div class="cs-ok">✓</div>
+      <h2>تم إرسال طلبك</h2>
+      <p id="custSentInfo" class="cs-info"></p>
+      <pre class="cs-msg" id="custSentMsg"></pre>
+      <button class="btn btn-gold btn-block" id="custWaAgain" type="button">فتح واتساب تاني</button>
+      <button class="btn btn-ghost btn-block" id="custNewOrder" type="button">طلب جديد</button>
+    </div>
+  </div>
 </div>
 
 <!-- ===== مودال الفاتورة ===== -->
@@ -379,8 +469,10 @@
 
 <div id="toast" class="toast" aria-live="polite"></div>
 <div id="invoicePrint" aria-hidden="true"></div>
+<div id="qrPrint" aria-hidden="true"></div>
 
 <script src="js/menu-data.js"></script>
+<script src="js/qrcode.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

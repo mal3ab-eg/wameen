@@ -48,6 +48,7 @@
 }
 
 *{box-sizing:border-box}
+[hidden]{display:none !important}
 html,body{margin:0;padding:0}
 html{-webkit-text-size-adjust:100%}
 body{
@@ -621,12 +622,20 @@ table.tbl .muted{color:var(--muted);font-weight:700;font-size:12px}
 .toast.show{opacity:1;transform:translate(50%,0)}
 
 /* ===================== الطباعة ===================== */
-#printable{display:none}
+#printable,#qrPrint{display:none}
 @media print{
   @page{margin:6mm}
   html,body{background:#fff !important}
-  .app,.modal,.toast,.backdrop{display:none !important}
+  .app,.modal,.toast,.backdrop,#customerApp{display:none !important}
+  #invoicePrint:empty,#qrPrint:empty{display:none !important}
   #invoicePrint{display:block !important;color:#000;width:100%;max-width:80mm;margin:0 auto;font-size:11px}
+  #qrPrint{display:block !important;color:#000}
+  #qrPrint .p-qr{display:inline-block;width:44%;margin:2mm 1%;padding:3mm 2mm;text-align:center;border:1px dashed #999;page-break-inside:avoid;vertical-align:top}
+  #qrPrint .p-qr img{width:38mm;height:38mm}
+  #qrPrint .p-qr-name{font-size:11pt;font-weight:900;margin-bottom:1mm}
+  #qrPrint .p-qr-tbl{font-size:10pt;font-weight:700}
+  #qrPrint .p-qr-hint{font-size:7.5pt;color:#333;margin-top:1mm}
+  #qrPrint .p-break{page-break-after:always;height:0}
   #invoicePrint .p-top{text-align:center;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:8px}
   #invoicePrint .p-name{font-size:17px;font-weight:900}
   #invoicePrint .p-tag{font-size:10px}
@@ -765,3 +774,98 @@ table.tbl .muted{color:var(--muted);font-weight:700;font-size:12px}
   margin:0 2px 6px;
 }
 .rcpt-sub{font-size:12px;font-weight:800;color:var(--gold-l);margin-top:4px}
+
+
+/* ===================== شاشة العميل (اطلب لنفسك) ===================== */
+.cust{min-height:100dvh;display:flex;flex-direction:column;background:var(--paper);padding-bottom:92px}
+.cust-head{
+  position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:10px;
+  padding:calc(10px + env(safe-area-inset-top)) 14px 10px;
+  background:linear-gradient(180deg,var(--g700),var(--g800));
+  color:#fff;border-bottom:2px solid var(--gold);
+}
+.cust-body{flex:1;padding:12px 12px 0}
+.cust-card{
+  background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px;
+  display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;box-shadow:var(--sh);
+}
+.cust-card .field span{font-size:11.5px;font-weight:800;color:var(--muted)}
+.cust-card .field input{
+  height:44px;padding:0 11px;border-radius:10px;border:1.5px solid var(--line);
+  background:#fff;font-size:15px;font-weight:800;width:100%;
+}
+.cust-card .field input:focus{border-color:var(--g400)}
+.cust-card .field input.bad{border-color:var(--red);background:var(--red-bg)}
+.cust-takeaway{
+  grid-column:span 2;background:#eef4f0;border:1px solid #d8e6dd;border-radius:10px;
+  padding:9px;font-weight:900;color:var(--g700);text-align:center;font-size:13px;
+}
+.cust-bar{
+  position:fixed;bottom:0;left:0;right:0;z-index:45;
+  display:flex;align-items:center;gap:8px;
+  background:linear-gradient(180deg,var(--g700),var(--g800));
+  border-top:2px solid var(--gold);
+  padding:8px 10px calc(8px + env(safe-area-inset-bottom));
+  box-shadow:0 -6px 20px rgba(4,33,26,.25);
+}
+.cust-bar .cart-bar-info{flex:1;display:flex;align-items:center;justify-content:space-between;padding:0 8px;color:#fff;min-width:0}
+.cust-sent{
+  position:fixed;inset:0;z-index:90;background:rgba(4,33,26,.6);
+  backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;
+  padding:16px;overflow:auto;
+}
+.cs-card{
+  background:#fff;border-radius:18px;padding:20px 16px;max-width:430px;width:100%;
+  text-align:center;box-shadow:var(--sh-2);
+}
+.cs-ok{
+  width:62px;height:62px;margin:0 auto 12px;border-radius:50%;
+  background:#e7f5ee;color:#1c8a5f;font-size:32px;font-weight:900;
+  display:flex;align-items:center;justify-content:center;
+}
+.cs-card h2{margin:0 0 6px;font-size:19px;color:var(--g700);font-weight:900}
+.cs-info{font-size:13px;color:var(--muted);font-weight:700;margin:0 0 10px;line-height:1.6}
+.cs-msg{
+  text-align:right;background:#f8f5ec;border:1px dashed var(--line);border-radius:11px;
+  padding:10px;font-size:12px;font-weight:600;line-height:1.75;white-space:pre-wrap;
+  max-height:230px;overflow:auto;margin:0 0 12px;font-family:inherit;direction:rtl;
+}
+.cs-card .btn{width:100%;margin-bottom:8px}
+
+/* ===================== طلبات العملاء (كاشير) ===================== */
+.incoming-card{
+  margin:10px 12px 0;background:#fff;border:1.5px solid var(--gold);
+  border-radius:14px;padding:10px 12px;box-shadow:0 4px 16px rgba(163,128,31,.12);
+}
+.ic-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.ic-head h3{margin:0;font-size:13.5px;font-weight:900;color:var(--g700)}
+.ic-list{display:flex;flex-direction:column;gap:7px}
+.ic-row{display:flex;align-items:center;gap:8px;background:#fbf9f3;border:1px solid var(--line);border-radius:11px;padding:8px 10px}
+.ic-main{flex:1;min-width:0}
+.ic-name{font-size:13px;font-weight:900;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ic-sub{font-size:11px;font-weight:700;color:var(--muted);margin-top:1px}
+.ic-total{font-size:14px;font-weight:900;color:var(--g700);font-variant-numeric:tabular-nums;white-space:nowrap}
+.ic-open{background:var(--g700);color:var(--gold-l);border-radius:9px;padding:8px 11px;font-size:12px;font-weight:800;white-space:nowrap}
+.ic-x{width:28px;height:28px;border-radius:8px;background:#fff;border:1px solid var(--line);color:var(--muted);display:flex;align-items:center;justify-content:center;font-size:13px;flex:0 0 auto}
+@media(min-width:960px){.incoming-card{margin:14px 0 0}}
+
+/* ===================== رموز QR ===================== */
+.qr-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+@media(min-width:640px){.qr-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.qr-card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px;text-align:center;box-shadow:var(--sh)}
+.qr-card canvas{width:100%;max-width:190px;height:auto;display:block;margin:0 auto 6px}
+.qr-card .qr-label{font-size:12.5px;font-weight:900;color:var(--g700)}
+.qr-card .qr-url{font-size:9px;color:var(--muted);word-break:break-all;direction:ltr;margin-top:3px}
+a.btn{text-decoration:none}
+
+/* في وضع العميل الشيت يفضل شيت على كل المقاسات */
+@media(min-width:960px){
+  .cust-mode .cart-col{
+    position:fixed;left:0;right:0;bottom:0;top:auto;margin:0;
+    height:min(88dvh,760px);max-height:none;border-radius:22px 22px 0 0;
+    transform:translateY(102%);z-index:60;border:0;
+  }
+  .cust-mode .cart-col.open{transform:translateY(0)}
+  .cust-mode .sheet-grip{display:flex}
+  .cust-mode .cust-body{padding-bottom:20px}
+}

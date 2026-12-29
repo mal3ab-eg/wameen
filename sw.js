@@ -1,10 +1,11 @@
 /* ومين الكشري — service worker (offline) */
-const CACHE = 'wameen-pos-v1';
+const CACHE = 'wameen-pos-v2';
 const ASSETS = [
   './',
   './index.html',
   './css/app.css',
   './js/app.js',
+  './js/qrcode.js',
   './js/menu-data.js',
   './manifest.webmanifest',
   './icons/icon-192.png',
