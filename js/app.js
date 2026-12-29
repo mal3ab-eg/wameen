@@ -478,6 +478,11 @@ function makeInvoice(afterMode) {
     restaurant: state.settings.name
   };
 
+  if (d.cloudId && window.Cloud) {
+    Cloud.setStatus(d.cloudId, 'done');
+    consumedIncoming[d.cloudId] = true;
+    state.incoming = (state.incoming || []).filter((x) => x.id !== d.cloudId);
+  }
   state.settings.counter = state.settings.counter + 1;
   state.orders.unshift(order);
   const keepType = d.type;
@@ -1326,6 +1331,7 @@ function init() {
   });
 
   // حفظ قبل القفل
+  startCloudCashier();
   refreshIncoming();
   window.addEventListener('focus', refreshIncoming);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshIncoming(); });
@@ -1750,6 +1756,8 @@ function initCustomer() {
   $('#customerApp').hidden = false;
   $('#custBrand').textContent = state.settings.name;
 
+  if (window.Cloud) { Cloud.init(); Cloud.onConnection = updateNetChip; updateNetChip(); }
+
   const bd = document.createElement('div');
   bd.className = 'backdrop';
   bd.id = 'backdrop';
@@ -1984,6 +1992,34 @@ function sendCustomerOrder() {
     currency: currency()
   };
 
+  // 1) الإرسال للسحابة (بتتخزن أوفلاين وبتتبعت أول ما النت يرجع)
+  let cloudKey = null;
+  if (window.Cloud) {
+    if (!Cloud.ready) Cloud.init();
+    if (Cloud.ready) {
+      try {
+        cloudKey = Cloud.send({
+          type: order.takeaway ? 'takeaway' : 'dine',
+          status: 'new',
+          table: order.table,
+          customer: order.name,
+          total: order.subtotal,
+          ts: order.ts,
+          deviceId: Cloud.deviceId(),
+          items: order.lines.map((l) => ({
+            name: l.name + (l.variant ? ' (' + l.variant + ')' : ''),
+            price: num(l.price),
+            qty: num(l.qty) || 1,
+            notes: String(l.note || '').slice(0, 200)
+          }))
+        });
+        order.cloudId = cloudKey;
+        order.id = cloudKey;
+      } catch (e) { cloudKey = null; }
+    }
+  }
+
+  // 2) نسخة محلية على نفس الجهاز (تشتغل حتى بدون نت)
   let st = null;
   try { st = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); } catch (e) { st = null; }
   if (!st || !Array.isArray(st.items)) st = JSON.parse(JSON.stringify(state));
@@ -1992,24 +2028,38 @@ function sendCustomerOrder() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(st)); } catch (e) { console.warn('save failed', e); }
   state = st;
 
+  // 3) واتساب كخطة بديلة (مش بيتبعت تلقائيًا إلا لو السحابة مش شغالة)
   const msg = customerMessage(order);
   const url = 'https://wa.me/' + waNumber(state.settings.whatsapp) + '?text=' + encodeURIComponent(msg);
   custLastUrl = url;
-  try { window.open(url, '_blank'); } catch (e) { }
+  const online = !!(window.Cloud && Cloud.ready && Cloud.online());
+  const mode = cloudKey ? (online ? 'cloud' : 'queued') : 'wa';
+  if (mode === 'wa') { try { window.open(url, '_blank'); } catch (e) { } }
 
   cust.lines = [];
   saveCust();
   syncCustBadges();
   renderCustCart();
   closeCustSheet();
-  showCustSent(order, msg);
+  showCustSent(order, msg, mode);
 }
 
-function showCustSent(order, msg) {
-  $('#custSentInfo').textContent = 'طلبك اتسجّل عند الكاشير باسم ' + order.name +
-    (order.takeaway ? ' (تيك أواي)' : ' — ترابيزة ' + order.table) + '. لو واتساب مفتحش، اضغط الزرار تحت تاني.';
+function showCustSent(order, msg, mode) {
+  const where = order.takeaway ? 'تيك أواي' : ('ترابيزة ' + order.table);
+  let info = '';
+  if (mode === 'cloud') {
+    info = 'طلبك وصل للكاشير ✓ — باسم ' + order.name + ' (' + where + '). هما شايفينه دلوقتي.';
+  } else if (mode === 'queued') {
+    info = 'طلبك اتسجل على جهازك باسم ' + order.name + ' (' + where + ') وهيتحول للكاشير أول ما النت يرجع.';
+  } else {
+    info = 'طلبك اتسجل باسم ' + order.name + ' (' + where + '). ابعته على واتساب عشان الكاشير يستلمه.';
+  }
+  $('#custSentInfo').textContent = info;
   $('#custSentMsg').textContent = msg;
+  const wa = $('#custWaAgain');
+  if (wa) wa.textContent = mode === 'cloud' ? 'إرسال نسخة على واتساب' : 'فتح واتساب';
   $('#custSent').hidden = false;
+  updateNetChip();
 }
 
 function resetCustomer() {
@@ -2024,50 +2074,171 @@ function resetCustomer() {
 }
 
 /* ===================== طلبات العملاء (جانب الكاشير) ===================== */
+/* ===================== المزامنة السحابية (Firebase) ===================== */
+let cloudOrders = [];
+const seenCloudIds = {};
+let audioCtx = null;
+
+function beep() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    audioCtx = audioCtx || new AC();
+    const t = audioCtx.currentTime;
+    [0, 0.18, 0.36].forEach((d, i) => {
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = 'sine';
+      o.frequency.value = i === 2 ? 1046 : 880;
+      g.gain.setValueAtTime(0.0001, t + d);
+      g.gain.exponentialRampToValueAtTime(0.28, t + d + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.16);
+      o.connect(g); g.connect(audioCtx.destination);
+      o.start(t + d); o.stop(t + d + 0.18);
+    });
+    if (navigator.vibrate) navigator.vibrate([90, 60, 90]);
+  } catch (e) { }
+}
+
+function updateNetChip() {
+  const on = !!(window.Cloud && Cloud.ready && Cloud.online());
+  const pend = (window.Cloud && Cloud.ready) ? Cloud.pending() : 0;
+  const el = $('#netChip');
+  if (el) {
+    let txt = 'بدون مزامنة';
+    if (window.Cloud && Cloud.ready) {
+      txt = on ? 'متصل' : 'غير متصل';
+      if (pend) txt += ' · ' + pend + ' في الانتظار';
+    }
+    el.textContent = txt;
+    el.className = 'chip net-chip ' + (on ? 'on' : 'off');
+    el.title = on ? 'متصل بسيرفر المطعم — الطلبات بتوصل لحظيًا' : 'غير متصل — الطلبات بتتخزن وبتتبعت لما النت يرجع';
+  }
+  const cb = $('#custNetChip');
+  if (cb) {
+    cb.textContent = on ? 'متصل' : (pend ? 'هيتبعت لما النت يرجع' : 'غير متصل');
+    cb.className = 'chip net-chip ' + (on ? 'on' : 'off');
+  }
+}
+
+function startCloudCashier() {
+  if (!window.Cloud) { updateNetChip(); return; }
+  Cloud.onConnection = updateNetChip;
+  Cloud.onError = updateNetChip;
+  if (!Cloud.init()) { updateNetChip(); return; }
+  updateNetChip();
+  Cloud.listen((list) => {
+    const now = Date.now();
+    const fresh = list.filter((o) => o.status !== 'done' && !seenCloudIds[o.id] &&
+      (now - num(o.ts)) < 3 * 60 * 1000 && !consumedIncoming[o.id]);
+    list.forEach((o) => { seenCloudIds[o.id] = true; });
+    cloudOrders = list;
+    renderIncoming();
+    updateNetChip();
+    if (fresh.length) {
+      beep();
+      toast(fresh.length === 1 ? ('طلب جديد من ' + (fresh[0].customer || 'عميل')) : (fresh.length + ' طلبات جديدة'));
+      const card = $('#incomingCard');
+      if (card) { card.classList.add('ic-flash'); setTimeout(() => card.classList.remove('ic-flash'), 2400); }
+    }
+  });
+  setInterval(() => { if (document.visibilityState === 'visible') updateNetChip(); }, 20000);
+}
+
+function cloudToIncoming(c) {
+  const items = Array.isArray(c.items) ? c.items : [];
+  return {
+    id: c.id,
+    cloudId: c.id,
+    ts: num(c.ts) || Date.now(),
+    name: c.customer || 'عميل',
+    table: c.table || '',
+    takeaway: c.type === 'takeaway' || c.type === 'delivery',
+    lines: items.map((i) => ({ name: i.name || '', price: num(i.price), qty: num(i.qty) || 1, note: i.notes || '' })),
+    subtotal: num(c.total),
+    currency: currency(),
+    status: c.status || 'new'
+  };
+}
+
+function incomingMerged() {
+  const out = [];
+  const seen = {};
+  (state.incoming || []).forEach((o) => { if (o && !seen[o.id]) { seen[o.id] = 1; out.push(o); } });
+  cloudOrders.forEach((c) => {
+    if (seen[c.id]) return;
+    seen[c.id] = 1;
+    out.push(cloudToIncoming(c));
+  });
+  return out;
+}
+
+function updateIncomingBadge(n) {
+  const b = $('#tabBadge');
+  if (b) { b.textContent = n; b.hidden = !n; }
+  const base = state.settings.name + ' — نظام الكاشير';
+  document.title = (n ? '(' + n + ') ' : '') + base;
+}
+
 function renderIncoming() {
   const card = $('#incomingCard');
   if (!card) return;
-  const list = (state.incoming || []).slice().sort((a, b) => b.ts - a.ts);
-  card.hidden = !list.length;
-  if (!list.length) return;
-  $('#icCount').textContent = list.length;
+  const all = incomingMerged().sort((a, b) => b.ts - a.ts);
+  const live = all.filter((o) => o.status !== 'done');
+  const done = all.filter((o) => o.status === 'done' && dayKey(o.ts) === todayKey());
+  updateIncomingBadge(live.length);
+  card.hidden = !all.length;
+  if (!all.length) return;
+  $('#icCount').textContent = live.length;
   const wrap = $('#incomingList');
   wrap.innerHTML = '';
-  list.forEach((o) => {
+
+  const mkRow = (o, isDone) => {
     const row = document.createElement('div');
-    row.className = 'ic-row';
+    row.className = 'ic-row' + (isDone ? ' ic-done' : (o.status === 'taken' ? ' ic-taken' : ''));
+    const st = isDone ? 'done' : (o.status === 'taken' ? 'taken' : 'new');
+    const stTxt = isDone ? 'تم' : (o.status === 'taken' ? 'قيد التنفيذ' : 'جديد');
     row.innerHTML =
       '<div class="ic-main">' +
-      '<div class="ic-name">' + esc(o.name) + '</div>' +
+      '<div class="ic-name"><span class="ic-badge ' + st + '">' + stTxt + '</span>' + esc(o.name) + '</div>' +
       '<div class="ic-sub">' + (o.takeaway ? 'تيك أواي' : 'ترابيزة ' + esc(o.table)) + ' · ' + fmtTime(o.ts) + ' · ' + o.lines.length + ' صنف</div>' +
       '</div>' +
       '<div class="ic-total">' + money(o.subtotal) + '</div>' +
-      '<button class="ic-open" type="button">فتح</button>' +
-      '<button class="ic-x" type="button" aria-label="حذف">✕</button>';
-    row.querySelector('.ic-open').addEventListener('click', () => openIncoming(o.id));
-    row.querySelector('.ic-x').addEventListener('click', () => dismissIncoming(o.id));
-    wrap.appendChild(row);
-  });
+      (isDone ? '' : '<button class="ic-open" type="button">فتح</button><button class="ic-x" type="button" aria-label="حذف">✕</button>');
+    if (!isDone) {
+      row.querySelector('.ic-open').addEventListener('click', () => openIncoming(o.id));
+      row.querySelector('.ic-x').addEventListener('click', () => dismissIncoming(o.id));
+    }
+    return row;
+  };
+
+  live.forEach((o) => wrap.appendChild(mkRow(o, false)));
+  if (done.length) {
+    const head = document.createElement('div');
+    head.className = 'ic-done-head';
+    head.textContent = 'تم اليوم (' + done.length + ')';
+    wrap.appendChild(head);
+    done.forEach((o) => wrap.appendChild(mkRow(o, true)));
+  }
 }
 
 function refreshIncoming() {
   try {
     const st = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
-    if (st && Array.isArray(st.incoming)) {
-      state.incoming = st.incoming;
-      renderIncoming();
-    }
+    if (st && Array.isArray(st.incoming)) state.incoming = st.incoming;
   } catch (e) { }
+  renderIncoming();
 }
 
 function openIncoming(id) {
-  const o = (state.incoming || []).find((x) => x.id === id);
+  const o = incomingMerged().find((x) => x.id === id);
   if (!o) return;
   const doIt = () => {
     const d = newDraft(o.takeaway ? 'takeaway' : 'dine');
     d.table = o.table || '';
     d.name = o.name || '';
     d.lines = o.lines.map((l) => ({ ...l }));
+    if (o.cloudId) { d.cloudId = o.cloudId; if (window.Cloud) Cloud.setStatus(o.cloudId, 'taken'); }
     state.draft = d;
     consumedIncoming[o.id] = true;
     state.incoming = (state.incoming || []).filter((x) => x.id !== id);
@@ -2083,11 +2254,12 @@ function openIncoming(id) {
 }
 
 function dismissIncoming(id) {
-  const o = (state.incoming || []).find((x) => x.id === id);
+  const o = incomingMerged().find((x) => x.id === id);
   if (!o) return;
   askConfirm('حذف طلب ' + o.name + ' من الوارد؟', () => {
     closeModal('confirmModal');
     consumedIncoming[o.id] = true;
+    if (o.cloudId && window.Cloud) Cloud.setStatus(o.cloudId, 'done');
     state.incoming = (state.incoming || []).filter((x) => x.id !== id);
     saveNow();
     renderIncoming();

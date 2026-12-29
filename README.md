@@ -18,3 +18,17 @@
 ## ملاحظات تقنية
 - البيانات بتتحفظ على جهاز الجهاز نفسه (localStorage). النسخة الاحتياطية JSON هي وسيلة نقل البيانات بين الأجهزة.
 - الملفات: `index.html` · `css/app.css` · `js/app.js` · `js/menu-data.js` · `sw.js` · `manifest.webmanifest`
+
+## المزامنة السحابية (Firebase)
+
+الطلبات بقت بتوصل من شاشة العميل للكاشير لحظيًا عبر Firebase Realtime Database
+على حساب جوجل الخاص بالمطعم (مشروع `wameen-pos` — خطة Spark المجانية، بدون كارت).
+
+- قاعدة البيانات: `https://wameen-pos-default-rtdb.europe-west1.firebasedatabase.app` (بلجيكا)
+- المسار الوحيد المتاح: `/orders` — قراءة وكتابة مع تحقق من الحقول
+  (`type`, `status`, `table`, `customer`, `total`, `ts`, `deviceId`, `items[]`).
+  أي مسار تاني مرفوض تمامًا (`Permission denied`)، وأي حقل غلط بيترفض.
+- حالات الطلب: `new` (جديد) → `taken` (قيد التنفيذ) → `done` (تم).
+- الإعدادات في `js/firebase-config.js`، وطبقة المزامنة في `js/cloud.js`.
+- لو النت قطع: الطلب بيتحفظ في `localStorage` (طابور) وبيتبعت أول ما الاتصال يرجع.
+- واتساب بقى خطة بديلة اختيارية (زرار في شاشة العميل بعد الإرسال).
