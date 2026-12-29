@@ -1101,7 +1101,7 @@ function renderAdmin() {
   $('#setCounter').value = S.counter;
   $('#setWhatsapp').value = S.whatsapp || '01202118509';
   const pv = $('#btnPreviewCust');
-  if (pv) pv.href = appBaseUrl() + '?table=1';
+  if (pv) pv.href = appBaseUrl() + '?order=1';
   if ($('#qrGrid') && !$('#qrGrid').children.length) makeQRs();
 }
 
@@ -1720,7 +1720,8 @@ const WA_DEFAULT = '01202118509';
 
 function isCustomerMode() {
   const p = new URLSearchParams(location.search);
-  return p.has('table') || p.has('takeaway') || p.get('mode') === 'order';
+  /* ?order=1 هو الرابط الرسمي. الروابط القديمة (?table=5 أو ?takeaway=1) بتفتح الشاشة نفسها وبتتجاهل القيمة. */
+  return p.get('mode') === 'order' || p.has('order') || p.has('table') || p.has('takeaway');
 }
 
 function appBaseUrl() {
@@ -1746,9 +1747,9 @@ function initCustomer() {
   const p = new URLSearchParams(location.search);
   let saved = null;
   try { saved = JSON.parse(sessionStorage.getItem('wameen_cust') || 'null'); } catch (e) { saved = null; }
-  cust = (saved && Array.isArray(saved.lines)) ? saved : { name: '', table: '', takeaway: false, lines: [] };
-  if (p.has('table')) { cust.table = p.get('table'); cust.takeaway = false; }
-  if (p.has('takeaway')) { cust.takeaway = true; cust.table = ''; }
+  cust = (saved && Array.isArray(saved.lines)) ? saved : { name: '', lines: [] };
+  cust.name = cust.name || '';
+  cust.lines = Array.isArray(cust.lines) ? cust.lines : [];
 
   document.body.classList.add('cust-mode');
   const appEl = $('#app');
@@ -1765,19 +1766,9 @@ function initCustomer() {
   bd.addEventListener('click', closeCustSheet);
 
   $('#custNameInput').value = cust.name || '';
-  $('#custTableInput').value = cust.table || '';
-  if (cust.takeaway) {
-    $('#custTableWrap').hidden = true;
-    $('#custTakeawayNote').hidden = false;
-  }
 
   $('#custNameInput').addEventListener('input', (e) => {
     cust.name = e.target.value;
-    e.target.classList.remove('bad');
-    saveCust();
-  });
-  $('#custTableInput').addEventListener('input', (e) => {
-    cust.table = e.target.value;
     e.target.classList.remove('bad');
     saveCust();
   });
@@ -1929,7 +1920,7 @@ function renderCustCart() {
   $('#custBarCount').textContent = n ? n + ' صنف' : 'طلبك فاضي';
   $('#custBarTotal').textContent = moneyC(sub);
   const who = $('#custWho');
-  if (who) who.textContent = cust.takeaway ? 'تيك أواي' : (cust.table ? 'ترابيزة ' + cust.table : 'بدون ترابيزة');
+  if (who) who.textContent = String(cust.name || '').trim() || 'اطلب لنفسك';
 }
 
 function openCustSheet() {
@@ -1951,7 +1942,6 @@ function customerMessage(o) {
   const cur = o.currency || S.currency;
   let s = 'طلب جديد — ' + S.name + '\n';
   s += 'الاسم: ' + o.name + '\n';
-  s += o.takeaway ? 'النوع: تيك أواي / دليفري\n' : ('الترابيزة: ' + o.table + '\n');
   s += '------------------------\n';
   o.lines.forEach((l) => {
     s += l.qty + ' × ' + l.name + (l.variant ? ' (' + l.variant + ')' : '') + ' = ' + money(l.price * l.qty) + '\n';
@@ -1972,21 +1962,12 @@ function sendCustomerOrder() {
     toast('اكتب اسمك');
     return;
   }
-  if (!cust.takeaway && !String(cust.table || '').trim()) {
-    closeCustSheet();
-    const i = $('#custTableInput');
-    i.classList.add('bad');
-    i.focus();
-    toast('اكتب رقم الترابيزة');
-    return;
-  }
-
   const order = {
     id: uid('in'),
     ts: Date.now(),
     name: String(cust.name).trim(),
-    table: cust.takeaway ? '' : String(cust.table).trim(),
-    takeaway: !!cust.takeaway,
+    table: '',
+    takeaway: false,
     lines: cust.lines.map((l) => ({ ...l })),
     subtotal: custSubtotal(),
     currency: currency()
@@ -1999,9 +1980,8 @@ function sendCustomerOrder() {
     if (Cloud.ready) {
       try {
         cloudKey = Cloud.send({
-          type: order.takeaway ? 'takeaway' : 'dine',
+          type: 'dine',
           status: 'new',
-          table: order.table,
           customer: order.name,
           total: order.subtotal,
           ts: order.ts,
@@ -2045,14 +2025,13 @@ function sendCustomerOrder() {
 }
 
 function showCustSent(order, msg, mode) {
-  const where = order.takeaway ? 'تيك أواي' : ('ترابيزة ' + order.table);
   let info = '';
   if (mode === 'cloud') {
-    info = 'طلبك وصل للكاشير ✓ — باسم ' + order.name + ' (' + where + '). هما شايفينه دلوقتي.';
+    info = 'طلبك وصل للكاشير ✓ — باسم ' + order.name + '. هما شايفينه دلوقتي.';
   } else if (mode === 'queued') {
-    info = 'طلبك اتسجل على جهازك باسم ' + order.name + ' (' + where + ') وهيتحول للكاشير أول ما النت يرجع.';
+    info = 'طلبك اتسجل على جهازك باسم ' + order.name + ' وهيتحول للكاشير أول ما النت يرجع.';
   } else {
-    info = 'طلبك اتسجل باسم ' + order.name + ' (' + where + '). ابعته على واتساب عشان الكاشير يستلمه.';
+    info = 'طلبك اتسجل باسم ' + order.name + '. ابعته على واتساب عشان الكاشير يستلمه.';
   }
   $('#custSentInfo').textContent = info;
   $('#custSentMsg').textContent = msg;
@@ -2201,7 +2180,7 @@ function renderIncoming() {
     row.innerHTML =
       '<div class="ic-main">' +
       '<div class="ic-name"><span class="ic-badge ' + st + '">' + stTxt + '</span>' + esc(o.name) + '</div>' +
-      '<div class="ic-sub">' + (o.takeaway ? 'تيك أواي' : 'ترابيزة ' + esc(o.table)) + ' · ' + fmtTime(o.ts) + ' · ' + o.lines.length + ' صنف</div>' +
+      '<div class="ic-sub">' + fmtTime(o.ts) + ' · ' + o.lines.length + ' صنف</div>' +
       '</div>' +
       '<div class="ic-total">' + money(o.subtotal) + '</div>' +
       (isDone ? '' : '<button class="ic-open" type="button">فتح</button><button class="ic-x" type="button" aria-label="حذف">✕</button>');
@@ -2293,12 +2272,7 @@ function qrCanvas(text, px) {
 }
 
 function qrTargets() {
-  const el = $('#qrCount');
-  const count = Math.max(1, Math.min(60, parseInt(el && el.value, 10) || 12));
-  const list = [];
-  for (let i = 1; i <= count; i++) list.push({ label: 'ترابيزة ' + i, big: 'الترابيزة ' + i, qs: '?table=' + i });
-  list.push({ label: 'تيك أواي / دليفري', big: 'تيك أواي / دليفري', qs: '?takeaway=1' });
-  return list;
+  return [{ label: 'اطلب من موبايلك', big: 'اطلب من موبايلك', qs: '?order=1' }];
 }
 
 function makeQRs() {

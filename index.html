@@ -277,14 +277,11 @@
 
         <div class="admin-panel" id="panel-qr">
           <div class="card">
-            <div class="card-head"><h3>رموز QR للترابيزات</h3></div>
-            <p class="hint">كل رمز بيفتح شاشة «اطلب لنفسك» ورقم الترابيزة متسجّل جاهز فيها، والعميل يختار طلبه ويبعته واتساب. اطبعهم وحط رمز على كل ترابيزة.</p>
-            <div class="form-grid form-grid-2">
-              <label class="field"><span>عدد الترابيزات</span><input id="qrCount" type="number" inputmode="numeric" min="1" max="60" value="12" /></label>
-              <div class="field field-btn"><button class="btn btn-green" id="btnMakeQR">توليد الرموز</button></div>
-            </div>
+            <div class="card-head"><h3>رمز QR للمنيو</h3></div>
+            <p class="hint">رمز واحد بس بيفتح شاشة «اطلب لنفسك»: العميل يكتب اسمه ويختار طلبه والطلب يظهر عند الكاشير على طول. اطبعه وحطه على كل ترابيزة وعلى الكاشير.</p>
             <div class="btn-row" style="margin-top:10px">
-              <button class="btn btn-ghost" id="btnPrintQR">طباعة كل الرموز</button>
+              <button class="btn btn-green" id="btnMakeQR">توليد الرمز</button>
+              <button class="btn btn-ghost" id="btnPrintQR">طباعة الرمز</button>
               <a class="btn btn-ghost" id="btnPreviewCust" target="_blank" rel="noopener">معاينة شاشة العميل</a>
             </div>
           </div>
@@ -339,8 +336,6 @@
   <div class="cust-body" id="custBody">
     <div class="cust-card">
       <label class="field"><span>اسمك</span><input id="custNameInput" type="text" placeholder="اكتب اسمك" /></label>
-      <label class="field" id="custTableWrap"><span>رقم الترابيزة</span><input id="custTableInput" type="number" inputmode="numeric" placeholder="مثال: 5" /></label>
-      <div class="cust-takeaway" id="custTakeawayNote" hidden>تيك أواي / دليفري</div>
     </div>
     <div class="sec-chips" id="custChips"></div>
     <div class="menu-sections" id="custMenu"></div>
