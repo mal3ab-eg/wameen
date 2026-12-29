@@ -14,6 +14,9 @@
   var db = null;
   var connected = false;
   var flushing = false;
+  var authed = false;
+  var listenStarted = false;
+  var pendingListen = null;
 
   function lsJson(k, dflt) {
     try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : dflt; } catch (e) { return dflt; }
@@ -52,6 +55,7 @@
         try { firebase.app(); } catch (e) { firebase.initializeApp(CFG); }
         db = firebase.database();
         API.ready = true;
+        startAuth();
         db.ref('.info/connected').on('value', function (snap) {
           var was = connected;
           connected = !!snap.val();
@@ -73,8 +77,16 @@
     },
 
     /* استماع لحظي لكل طلبات آخر 30 ساعة */
+    authed: function () { return authed; },
+
     listen: function (cb) {
       if (!API.ready || !db) return;
+      pendingListen = cb;
+      if (authed) startListen();
+    },
+
+    _attach: function () {
+      var cb = pendingListen;
       API.onOrders = cb;
       db.ref('orders').orderByChild('ts').startAt(Date.now() - WINDOW_MS).on('value', function (snap) {
         var list = [];
@@ -114,7 +126,7 @@
     },
 
     flush: function () {
-      if (!API.ready || !db || !connected || flushing) return;
+      if (!API.ready || !db || !connected || !authed || flushing) return;
       var sends = outbox();
       var stat = statusQueue();
       var ids = Object.keys(stat);
@@ -139,6 +151,35 @@
         .catch(function () { flushing = false; });
     }
   };
+
+  /* ====== دخول مجهول قبل أي قراءة أو كتابة (قواعد الأمان بتطلب auth) ====== */
+  function startAuth() {
+    if (!window.firebase.auth) { API.authError = 'auth-sdk'; return; }
+    var a = firebase.auth();
+    a.onAuthStateChanged(function (u) {
+      if (u) {
+        authed = true;
+        API.authError = '';
+        startListen();
+        API.flush();
+        if (typeof API.onConnection === 'function') API.onConnection(connected);
+      } else {
+        authed = false;
+        a.signInAnonymously().catch(function (e) {
+          API.authError = String((e && e.code) || (e && e.message) || e);
+        });
+      }
+    });
+    a.signInAnonymously().catch(function (e) {
+      API.authError = String((e && e.code) || (e && e.message) || e);
+    });
+  }
+
+  function startListen() {
+    if (listenStarted || !pendingListen || !db) return;
+    listenStarted = true;
+    API._attach();
+  }
 
   window.Cloud = API;
 })();

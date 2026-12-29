@@ -1,5 +1,5 @@
 /* ومين الكشري — service worker (offline) */
-const CACHE = 'wameen-pos-v6';
+const CACHE = 'wameen-pos-v7';
 const ASSETS = [
   './',
   './index.html',
@@ -11,6 +11,7 @@ const ASSETS = [
   './js/firebase-config.js',
   './js/vendor/firebase-app-compat.js',
   './js/vendor/firebase-database-compat.js',
+  './js/vendor/firebase-auth-compat.js',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
