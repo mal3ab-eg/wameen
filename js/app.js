@@ -357,7 +357,7 @@ function renderCart() {
 
   updateTotalsUI();
   updateBar();
-  $('#nextNoChip').innerHTML = 'فاتورة <bdi dir="ltr">#' + state.settings.counter + '</bdi>';
+  $('#nextNoChip').innerHTML = '<span class="lbl">فاتورة </span><bdi dir="ltr">#' + state.settings.counter + '</bdi>';
   $('#cartNo').innerHTML = '<bdi dir="ltr">#' + state.settings.counter + '</bdi>';
 }
 
