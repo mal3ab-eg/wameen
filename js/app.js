@@ -2280,7 +2280,9 @@ function makeQRs() {
   if (!grid) return;
   const base = appBaseUrl();
   grid.innerHTML = '';
-  qrTargets().forEach((t) => {
+  const targets = qrTargets();
+  grid.classList.toggle('single', targets.length === 1);
+  targets.forEach((t) => {
     const url = base + t.qs;
     const card = document.createElement('div');
     card.className = 'qr-card';
