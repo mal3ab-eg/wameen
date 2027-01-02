@@ -94,6 +94,8 @@ function loadState() {
     s.settings = Object.assign(seedState().settings, s.settings || {});
     s.orders = Array.isArray(s.orders) ? s.orders : [];
     s.incoming = Array.isArray(s.incoming) ? s.incoming : [];
+    /* الرقم الجاي ما ينزلش أبدًا تحت أعلى رقم اتطبع على الجهاز */
+    s.settings.counter = Math.max(num(s.settings.counter) || 1001, s.orders.reduce((m, o) => Math.max(m, num(o.number)), 0) + 1);
     if (!s.draft || !Array.isArray(s.draft.lines)) s.draft = newDraft();
     return s;
   } catch (e) {
@@ -132,6 +134,10 @@ const itemById = (id) => state.items.find((i) => i.id === id);
 const sectionById = (id) => state.sections.find((s) => s.id === id);
 const currency = () => state.settings.currency || 'ج.م';
 const moneyC = (n) => money(n) + ' ' + currency();
+
+/* الطلب الملغي بيفضل في السجل زي ما هو، بس مش بيتحسب في مبيعات اليوم ولا في كميات الأصناف */
+const isVoid = (o) => !!(o && o.status === 'voided');
+const maxIssuedNumber = () => (state.orders || []).reduce((m, o) => Math.max(m, num(o.number)), 0);
 
 function totals() {
   const d = draft();
@@ -442,7 +448,23 @@ function askConfirm(msg, cb) {
 }
 
 /* ===================== الفاتورة ===================== */
-function makeInvoice(afterMode) {
+let invBusy = false;
+
+/* الرقم الجاي: عداد واحد في السحابة (معاملة ذرّية)، ولو مفيش نت بنكمل من أعلى رقم على الجهاز */
+async function nextInvoiceNumber() {
+  const localNext = Math.max(num(state.settings.counter) || 1001, maxIssuedNumber() + 1);
+  if (window.Cloud && Cloud.ready && Cloud.online && Cloud.online()) {
+    try {
+      const n = await Cloud.nextNumber(localNext - 1);
+      if (n && n >= localNext) { state.settings.counter = n + 1; return n; }
+    } catch (e) { }
+  }
+  state.settings.counter = localNext;
+  return localNext;
+}
+
+async function makeInvoice(afterMode) {
+  if (invBusy) return;
   const d = draft();
   if (!d.lines.length) { toast('الطلب فاضي — ضيف أصناف الأول'); return; }
   if (d.type === 'dine' && !String(d.table).trim()) {
@@ -458,43 +480,52 @@ function makeInvoice(afterMode) {
     return;
   }
 
-  const t = totals();
-  const order = {
-    id: uid('o'),
-    number: state.settings.counter,
-    ts: Date.now(),
-    type: d.type,
-    table: d.type === 'dine' ? String(d.table).trim() : '',
-    customer: { name: d.name.trim(), phone: d.phone.trim(), address: d.address.trim() },
-    people: (d.people || []).map((p) => ({ ...p })),
-    lines: d.lines.map((l) => ({ ...l })),
-    subtotal: t.sub,
-    servicePct: num(d.servicePct),
-    service: t.svc,
-    delivery: t.del,
-    discount: t.dis,
-    net: t.net,
-    currency: currency(),
-    restaurant: state.settings.name
-  };
+  invBusy = true;
+  try {
+    const t = totals();
+    const number = await nextInvoiceNumber();
+    if (state.draft !== d) { toast('الطلب اتغير — اضغط فاتورة تاني'); return; }
+    const order = {
+      id: uid('o'),
+      number: number,
+      ts: Date.now(),
+      type: d.type,
+      table: d.type === 'dine' ? String(d.table).trim() : '',
+      customer: { name: d.name.trim(), phone: d.phone.trim(), address: d.address.trim() },
+      people: (d.people || []).map((p) => ({ ...p })),
+      lines: d.lines.map((l) => ({ ...l })),
+      subtotal: t.sub,
+      servicePct: num(d.servicePct),
+      service: t.svc,
+      delivery: t.del,
+      discount: t.dis,
+      net: t.net,
+      currency: currency(),
+      restaurant: state.settings.name
+    };
+    if (d.cloudId) order.cloudId = d.cloudId;
 
-  if (d.cloudId && window.Cloud) {
-    Cloud.setStatus(d.cloudId, 'done');
-    consumedIncoming[d.cloudId] = true;
-    state.incoming = (state.incoming || []).filter((x) => x.id !== d.cloudId);
+    if (d.cloudId && window.Cloud) {
+      Cloud.setStatus(d.cloudId, 'done');
+      consumedIncoming[d.cloudId] = true;
+      state.incoming = (state.incoming || []).filter((x) => x.id !== d.cloudId);
+    }
+    state.settings.counter = number + 1;
+    state.orders.unshift(order);
+    const keepType = d.type;
+    state.draft = newDraft(keepType);
+    saveNow();
+
+    renderCart();
+    syncMenuBadges();
+    renderHistory();
+    renderSales();
+    renderIncoming();
+    showInvoice(order, true, afterMode);
+    return order;
+  } finally {
+    invBusy = false;
   }
-  state.settings.counter = state.settings.counter + 1;
-  state.orders.unshift(order);
-  const keepType = d.type;
-  state.draft = newDraft(keepType);
-  saveNow();
-
-  renderCart();
-  syncMenuBadges();
-  renderHistory();
-  renderSales();
-  showInvoice(order, true, afterMode);
-  return order;
 }
 
 function orderMetaLine(o) {
@@ -545,6 +576,7 @@ function receiptHTML(o, opts) {
     '<span>فاتورة رقم <b dir="ltr">#' + o.number + '</b></span>' +
     '<span class="m-l">' + fmtDate(o.ts) + ' — ' + fmtTime(o.ts) + '</span>' +
     '</div>' +
+    (isVoid(o) ? '<div class="rcpt-void">فاتورة ملغية</div>' : '') +
     '<div class="rcpt-cust">' + esc(orderMetaLine(o)) + (o.customer && o.customer.address ? ' · ' + esc(o.customer.address) : '') + '</div>' +
     '<hr class="rcpt-hr">' +
     '<div class="rcpt-items">' + rows + '</div>' +
@@ -576,9 +608,13 @@ function renderInvoiceModal() {
   if (!o) return;
   const groups = splitGroups(o);
   const hasPeople = groups.length > 1 || (o.people && o.people.length > 0);
-  $('#invTitle').textContent = 'فاتورة رقم ' + o.number;
+  const v = isVoid(o);
+  $('#invTitle').textContent = (v ? 'فاتورة ملغية رقم ' : 'فاتورة رقم ') + o.number;
 
   let body = '';
+  if (v) {
+    body += '<div class="inv-void">الطلب ده ملغي — مش محسوب في مبيعات اليوم ولا في كميات الأصناف. تقدر ترجع في الإلغاء أو تحذفه نهائيًا من تحت.</div>';
+  }
   if (hasPeople) {
     body += '<div class="inv-mode">' +
       '<button data-invmode="total" class="' + (invMode === 'total' ? 'active' : '') + '">فاتورة إجمالية</button>' +
@@ -611,18 +647,25 @@ function renderInvoiceModal() {
   const icShare = '<svg viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 8 5-5 5 5"/><path d="M5 14v6h14v-6"/></svg>';
   const icPrint = '<svg viewBox="0 0 24 24"><path d="M6 9V3h12v6"/><path d="M6 18H4v-6h16v6h-2"/><path d="M6 14h12v7H6z"/></svg>';
 
-  if (invMode === 'persons' && groups.length) {
-    mk('واتساب / مشاركة', 'btn-gold', () => sharePerPerson(o), icShare);
-    mk('تحميل صورة', 'btn-ghost', () => downloadPerPerson(o));
-    mk('طباعة', 'btn-ghost', () => printInvoice(o, { persons: true }), icPrint);
-  } else {
-    mk('واتساب / مشاركة', 'btn-gold', () => shareInvoice(o), icShare);
-    mk('تحميل صورة', 'btn-ghost', () => downloadInvoice(o));
+  if (v) {
+    mk('تراجع عن الإلغاء', 'btn-green', () => unvoidOrder(o));
+    mk('حذف الطلب نهائيًا', 'btn-danger', () => deleteOrder(o));
     mk('طباعة', 'btn-ghost', () => printInvoice(o), icPrint);
+  } else {
+    if (invMode === 'persons' && groups.length) {
+      mk('واتساب / مشاركة', 'btn-gold', () => sharePerPerson(o), icShare);
+      mk('تحميل صورة', 'btn-ghost', () => downloadPerPerson(o));
+      mk('طباعة', 'btn-ghost', () => printInvoice(o, { persons: true }), icPrint);
+    } else {
+      mk('واتساب / مشاركة', 'btn-gold', () => shareInvoice(o), icShare);
+      mk('تحميل صورة', 'btn-ghost', () => downloadInvoice(o));
+      mk('طباعة', 'btn-ghost', () => printInvoice(o), icPrint);
+    }
+    if (groups.length > 1) mk('تقسيم الحساب', 'btn-ghost', () => { closeModal('invoiceModal'); openSplitView(o); });
+    if (invFresh) mk('طلب جديد', 'btn-green', () => { closeModal('invoiceModal'); closeCart(); });
+    else mk('استرجاع الطلب', 'btn-green', () => restoreOrder(o));
+    mk('إلغاء الطلب', 'btn-danger', () => askVoid(o));
   }
-  if (groups.length > 1) mk('تقسيم الحساب', 'btn-ghost', () => { closeModal('invoiceModal'); openSplitView(o); });
-  if (invFresh) mk('طلب جديد', 'btn-green', () => { closeModal('invoiceModal'); closeCart(); });
-  else mk('استرجاع الطلب', 'btn-green', () => restoreOrder(o));
 }
 
 function restoreOrder(o) {
@@ -882,7 +925,97 @@ function printInvoice(o, opts) {
   setTimeout(() => window.print(), 60);
 }
 
+/* ===================== إلغاء وحذف طلب ===================== */
+function patchCloudOrder(id, status) {
+  if (!id) return;
+  cloudOrders.forEach((c) => { if (c.id === id) c.status = status; });
+}
+
+function voidOrder(o) {
+  if (!o || isVoid(o)) return;
+  o.status = 'voided';
+  o.voidedAt = Date.now();
+  if (o.cloudId && window.Cloud) Cloud.setStatus(o.cloudId, 'cancelled');
+  patchCloudOrder(o.cloudId, 'cancelled');
+  saveNow();
+  renderHistory(); renderSales(); renderIncoming();
+  if (invOrder === o && $('#invoiceModal').classList.contains('open')) renderInvoiceModal();
+  toast('تم إلغاء طلب #' + o.number + ' — اتشال من مبيعات اليوم');
+}
+
+function unvoidOrder(o) {
+  if (!o || !isVoid(o)) return;
+  delete o.status;
+  delete o.voidedAt;
+  if (o.cloudId && window.Cloud) Cloud.setStatus(o.cloudId, 'done');
+  patchCloudOrder(o.cloudId, 'done');
+  saveNow();
+  renderHistory(); renderSales(); renderIncoming();
+  if (invOrder === o && $('#invoiceModal').classList.contains('open')) renderInvoiceModal();
+  toast('تم التراجع — طلب #' + o.number + ' رجع للحساب');
+}
+
+function deleteOrder(o) {
+  if (!o || !isVoid(o)) return;
+  askConfirm('حذف طلب #' + o.number + ' نهائيًا؟ إجمالي الفاتورة ' + moneyC(o.net) + '. الخطوة دي مش بترجع.', () => {
+    closeModal('confirmModal');
+    const i = state.orders.indexOf(o);
+    if (i > -1) state.orders.splice(i, 1);
+    if (o.cloudId && window.Cloud) Cloud.remove(o.cloudId);
+    const gone = o.cloudId || o.id;
+    state.incoming = (state.incoming || []).filter((x) => x.id !== gone);
+    consumedIncoming[gone] = true;
+    cloudOrders = cloudOrders.filter((c) => c.id !== o.cloudId);
+    if (invOrder === o) { invOrder = null; closeModal('invoiceModal'); }
+    saveNow();
+    renderHistory(); renderSales(); renderIncoming();
+    toast('تم حذف طلب #' + o.number + ' من السجل');
+  });
+}
+
+function askVoid(o) {
+  askConfirm('إلغاء طلب #' + o.number + ' (' + moneyC(o.net) + ')؟ هيطلع من مبيعات اليوم، وبيفضل في السجل وعليه علامة «ملغي».', () => {
+    closeModal('confirmModal');
+    voidOrder(o);
+  });
+}
+
 /* ===================== السجل ===================== */
+function orderRowEl(o, opts) {
+  const v = isVoid(o);
+  const row = document.createElement('div');
+  row.className = 'order-row' + (v ? ' voided' : '');
+  if (opts && opts.margin) row.style.marginBottom = '8px';
+  const badgeCls = o.type === 'delivery' ? ' delivery' : (o.type === 'takeaway' ? ' takeaway' : '');
+  row.innerHTML =
+    '<button class="or-open" type="button">' +
+    '<div class="or-no"><b dir="ltr">#' + o.number + '</b><span>' + fmtTime(o.ts) + '</span></div>' +
+    '<div class="or-main">' +
+    '<div class="or-top"><span class="badge' + badgeCls + '">' + esc(TYPE_AR[o.type] || '') + '</span>' +
+    (v ? '<span class="badge void">ملغي</span>' : '') +
+    ((o.people && o.people.length) ? '<span class="badge">مقسّم ' + o.people.length + '</span>' : '') +
+    (o.table ? '<span>' + esc('ترابيزة ' + o.table) + '</span>' : '') +
+    (o.customer && o.customer.name ? '<span>' + esc(o.customer.name) + '</span>' : '') + '</div>' +
+    '<div class="or-sub">' + o.lines.length + ' صنف · ' + o.lines.reduce((a, l) => a + l.qty, 0) + ' قطعة · إجمالي ' + money(o.subtotal) + '</div>' +
+    '</div>' +
+    '<div class="or-total">' + money(o.net) + '</div>' +
+    '</button>' +
+    '<div class="or-acts">' +
+    (v
+      ? '<button class="or-btn ghost" type="button" data-act="undo">تراجع</button>' +
+        '<button class="or-btn danger" type="button" data-act="del">حذف</button>'
+      : '<button class="or-btn danger" type="button" data-act="void">إلغاء الطلب</button>') +
+    '</div>';
+  row.querySelector('.or-open').addEventListener('click', () => showInvoice(o, false));
+  const bUndo = row.querySelector('[data-act="undo"]');
+  if (bUndo) bUndo.addEventListener('click', () => unvoidOrder(o));
+  const bDel = row.querySelector('[data-act="del"]');
+  if (bDel) bDel.addEventListener('click', () => deleteOrder(o));
+  const bVoid = row.querySelector('[data-act="void"]');
+  if (bVoid) bVoid.addEventListener('click', () => askVoid(o));
+  return row;
+}
+
 function renderHistory() {
   const q = ($('#histSearch').value || '').trim();
   const list = $('#histList');
@@ -892,7 +1025,8 @@ function renderHistory() {
     return hay.indexOf(q.toLowerCase()) > -1;
   });
 
-  $('#histCount').textContent = state.orders.length + ' طلب';
+  const voids = state.orders.filter(isVoid).length;
+  $('#histCount').textContent = state.orders.length + ' طلب' + (voids ? ' · ' + voids + ' ملغي' : '');
 
   if (!orders.length) {
     list.innerHTML = '<div class="cart-empty">' + (q ? 'مفيش طلب مطابق للبحث' : 'مفيش طلبات لسه — أول فاتورة هتظهر هنا') + '</div>';
@@ -910,28 +1044,16 @@ function renderHistory() {
       h.textContent = dayLabel(k);
       list.appendChild(h);
     }
-    const b = document.createElement('button');
-    b.className = 'order-row';
-    const badgeCls = o.type === 'delivery' ? ' delivery' : (o.type === 'takeaway' ? ' takeaway' : '');
-    b.innerHTML =
-      '<div class="or-no"><b dir="ltr">#' + o.number + '</b><span>' + fmtTime(o.ts) + '</span></div>' +
-      '<div class="or-main">' +
-      '<div class="or-top"><span class="badge' + badgeCls + '">' + esc(TYPE_AR[o.type] || '') + '</span>' +
-      ((o.people && o.people.length) ? '<span class="badge">مقسّم ' + o.people.length + '</span>' : '') +
-      (o.table ? '<span>' + esc('ترابيزة ' + o.table) + '</span>' : '') +
-      (o.customer && o.customer.name ? '<span>' + esc(o.customer.name) + '</span>' : '') + '</div>' +
-      '<div class="or-sub">' + o.lines.length + ' صنف · ' + o.lines.reduce((a, l) => a + l.qty, 0) + ' قطعة · إجمالي ' + money(o.subtotal) + '</div>' +
-      '</div>' +
-      '<div class="or-total">' + money(o.net) + '</div>';
-    b.addEventListener('click', () => showInvoice(o, false));
-    list.appendChild(b);
+    list.appendChild(orderRowEl(o));
   });
 }
 
 /* ===================== مبيعات اليوم ===================== */
 function renderSales() {
   const key = $('#salesDate').value || todayKey();
-  const orders = state.orders.filter((o) => dayKey(o.ts) === key);
+  const dayAll = state.orders.filter((o) => dayKey(o.ts) === key);
+  const orders = dayAll.filter((o) => !isVoid(o));
+  const voids = dayAll.filter(isVoid);
 
   const count = orders.length;
   const net = r2(orders.reduce((a, o) => a + num(o.net), 0));
@@ -939,6 +1061,7 @@ function renderSales() {
   const del = r2(orders.reduce((a, o) => a + num(o.delivery), 0));
   const dis = r2(orders.reduce((a, o) => a + num(o.discount), 0));
   const avg = count ? r2(net / count) : 0;
+  const voidNet = r2(voids.reduce((a, o) => a + num(o.net), 0));
 
   $('#statGrid').innerHTML =
     '<div class="stat hero"><span class="s-label">إجمالي مبيعات اليوم (صافي)</span><span class="s-value">' + money(net) + ' <small>' + esc(currency()) + '</small></span></div>' +
@@ -946,7 +1069,8 @@ function renderSales() {
     '<div class="stat"><span class="s-label">متوسط الفاتورة</span><span class="s-value">' + money(avg) + '</span></div>' +
     '<div class="stat"><span class="s-label">الخدمة</span><span class="s-value">' + money(svc) + '</span></div>' +
     '<div class="stat"><span class="s-label">التوصيل</span><span class="s-value">' + money(del) + '</span></div>' +
-    '<div class="stat wide"><span class="s-label">الخصومات</span><span class="s-value">' + money(dis) + '</span></div>';
+    '<div class="stat wide"><span class="s-label">الخصومات</span><span class="s-value">' + money(dis) + '</span></div>' +
+    (voids.length ? '<div class="stat wide void-stat"><span class="s-label">ملغي (مش محسوب في الإجمالي)</span><span class="s-value">' + voids.length + ' طلب · ' + money(voidNet) + ' <small>' + esc(currency()) + '</small></span></div>' : '');
 
   // أكثر الأصناف
   const agg = {};
@@ -982,24 +1106,12 @@ function renderSales() {
     ).join('') + '</tbody></table>';
 
   // طلبات اليوم
-  if (!orders.length) {
+  if (!dayAll.length) {
     $('#dayOrders').innerHTML = '<div class="cart-empty">مفيش طلبات في اليوم ده</div>';
   } else {
     $('#dayOrders').innerHTML = '';
-    orders.slice().sort((a, b) => b.ts - a.ts).forEach((o) => {
-      const b = document.createElement('button');
-      b.className = 'order-row';
-      b.style.marginBottom = '8px';
-      b.innerHTML =
-        '<div class="or-no"><b dir="ltr">#' + o.number + '</b><span>' + fmtTime(o.ts) + '</span></div>' +
-        '<div class="or-main"><div class="or-top"><span class="badge">' + esc(TYPE_AR[o.type]) + '</span>' +
-        ((o.people && o.people.length) ? '<span class="badge">مقسّم ' + o.people.length + '</span>' : '') +
-        (o.table ? '<span>' + esc('ترابيزة ' + o.table) + '</span>' : '') +
-        (o.customer && o.customer.name ? '<span>' + esc(o.customer.name) + '</span>' : '') + '</div>' +
-        '<div class="or-sub">' + o.lines.length + ' صنف · إجمالي ' + money(o.subtotal) + '</div></div>' +
-        '<div class="or-total">' + money(o.net) + '</div>';
-      b.addEventListener('click', () => showInvoice(o, false));
-      $('#dayOrders').appendChild(b);
+    dayAll.slice().sort((a, b) => b.ts - a.ts).forEach((o) => {
+      $('#dayOrders').appendChild(orderRowEl(o, { margin: true }));
     });
   }
 }
@@ -1329,15 +1441,6 @@ function bootCashier() {
     const f = e.target.files && e.target.files[0];
     if (f) importBackup(f);
     e.target.value = '';
-  });
-  $('#btnWipeOrders').addEventListener('click', () => {
-    if (!state.orders.length) { toast('السجل فاضي أصلًا'); return; }
-    askConfirm('حذف كل الطلبات (' + state.orders.length + ' طلب)؟ الخطوة دي مش بترجع.', () => {
-      closeModal('confirmModal');
-      state.orders = [];
-      saveNow(); renderHistory(); renderSales();
-      toast('تم حذف السجل');
-    });
   });
 
   // حفظ قبل القفل
@@ -2065,6 +2168,7 @@ function resetCustomer() {
 /* ===================== طلبات العملاء (جانب الكاشير) ===================== */
 /* ===================== المزامنة السحابية (Firebase) ===================== */
 let cloudOrders = [];
+let counterSynced = false;
 const seenCloudIds = {};
 let audioCtx = null;
 
@@ -2117,8 +2221,18 @@ function startCloudCashier() {
   if (!Cloud.init()) { updateNetChip(); return; }
   updateNetChip();
   Cloud.listen((list) => {
+    if (!counterSynced && typeof Cloud.readCounter === 'function') {
+      counterSynced = true;
+      Cloud.readCounter().then((v) => {
+        if (v && v + 1 > num(state.settings.counter)) {
+          state.settings.counter = v + 1;
+          saveNow();
+          renderCart();
+        }
+      }).catch(() => { });
+    }
     const now = Date.now();
-    const fresh = list.filter((o) => o.status !== 'done' && !seenCloudIds[o.id] &&
+    const fresh = list.filter((o) => o.status !== 'done' && o.status !== 'cancelled' && !seenCloudIds[o.id] &&
       (now - num(o.ts)) < 3 * 60 * 1000 && !consumedIncoming[o.id]);
     list.forEach((o) => { seenCloudIds[o.id] = true; });
     cloudOrders = list;
@@ -2173,8 +2287,9 @@ function renderIncoming() {
   const card = $('#incomingCard');
   if (!card) return;
   const all = incomingMerged().sort((a, b) => b.ts - a.ts);
-  const live = all.filter((o) => o.status !== 'done');
+  const live = all.filter((o) => o.status !== 'done' && o.status !== 'cancelled');
   const done = all.filter((o) => o.status === 'done' && dayKey(o.ts) === todayKey());
+  const canc = all.filter((o) => o.status === 'cancelled');
   updateIncomingBadge(live.length);
   card.hidden = !all.length;
   if (!all.length) return;
@@ -2182,32 +2297,42 @@ function renderIncoming() {
   const wrap = $('#incomingList');
   wrap.innerHTML = '';
 
-  const mkRow = (o, isDone) => {
+  const mkRow = (o, kind) => {
     const row = document.createElement('div');
-    row.className = 'ic-row' + (isDone ? ' ic-done' : (o.status === 'taken' ? ' ic-taken' : ''));
-    const st = isDone ? 'done' : (o.status === 'taken' ? 'taken' : 'new');
-    const stTxt = isDone ? 'تم' : (o.status === 'taken' ? 'قيد التنفيذ' : 'جديد');
+    row.className = 'ic-row' + (kind === 'done' ? ' ic-done' : (kind === 'cancelled' ? ' ic-void' : (o.status === 'taken' ? ' ic-taken' : '')));
+    const stTxt = kind === 'done' ? 'تم' : (kind === 'cancelled' ? 'ملغي' : (o.status === 'taken' ? 'قيد التنفيذ' : 'جديد'));
     row.innerHTML =
       '<div class="ic-main">' +
-      '<div class="ic-name"><span class="ic-badge ' + st + '">' + stTxt + '</span>' + esc(o.name) + '</div>' +
+      '<div class="ic-name"><span class="ic-badge ' + kind + '">' + stTxt + '</span>' + esc(o.name) + '</div>' +
       '<div class="ic-sub">' + fmtTime(o.ts) + ' · ' + o.lines.length + ' صنف</div>' +
       '</div>' +
       '<div class="ic-total">' + money(o.subtotal) + '</div>' +
-      (isDone ? '' : '<button class="ic-open" type="button">فتح</button><button class="ic-x" type="button" aria-label="حذف">✕</button>');
-    if (!isDone) {
+      (kind === 'live' ? '<button class="ic-open" type="button">فتح</button><button class="ic-x" type="button" aria-label="إلغاء">✕</button>' : '') +
+      (kind === 'cancelled' ? '<button class="ic-x" type="button" aria-label="حذف">✕</button>' : '');
+    if (kind === 'live') {
       row.querySelector('.ic-open').addEventListener('click', () => openIncoming(o.id));
       row.querySelector('.ic-x').addEventListener('click', () => dismissIncoming(o.id));
+    }
+    if (kind === 'cancelled') {
+      row.querySelector('.ic-x').addEventListener('click', () => deleteIncoming(o));
     }
     return row;
   };
 
-  live.forEach((o) => wrap.appendChild(mkRow(o, false)));
+  live.forEach((o) => wrap.appendChild(mkRow(o, 'live')));
   if (done.length) {
     const head = document.createElement('div');
     head.className = 'ic-done-head';
     head.textContent = 'تم اليوم (' + done.length + ')';
     wrap.appendChild(head);
-    done.forEach((o) => wrap.appendChild(mkRow(o, true)));
+    done.forEach((o) => wrap.appendChild(mkRow(o, 'done')));
+  }
+  if (canc.length) {
+    const head = document.createElement('div');
+    head.className = 'ic-done-head';
+    head.textContent = 'ملغي (' + canc.length + ')';
+    wrap.appendChild(head);
+    canc.forEach((o) => wrap.appendChild(mkRow(o, 'cancelled')));
   }
 }
 
@@ -2245,14 +2370,34 @@ function openIncoming(id) {
 function dismissIncoming(id) {
   const o = incomingMerged().find((x) => x.id === id);
   if (!o) return;
-  askConfirm('حذف طلب ' + o.name + ' من الوارد؟', () => {
+  askConfirm('إلغاء طلب ' + o.name + ' (' + money(o.subtotal) + ' ' + currency() + ')؟ هيتشال من الوارد وبيفضل في قايمة «ملغي» لحد ما تحذفه.', () => {
     closeModal('confirmModal');
     consumedIncoming[o.id] = true;
-    if (o.cloudId && window.Cloud) Cloud.setStatus(o.cloudId, 'done');
-    state.incoming = (state.incoming || []).filter((x) => x.id !== id);
+    if (o.cloudId && window.Cloud) {
+      Cloud.setStatus(o.cloudId, 'cancelled');
+      patchCloudOrder(o.cloudId, 'cancelled');
+    } else {
+      state.incoming = (state.incoming || []).map((x) => (x.id === id ? Object.assign({}, x, { status: 'cancelled' }) : x));
+    }
     saveNow();
     renderIncoming();
-    toast('اتحذف');
+    toast('اتلغى الطلب');
+  });
+}
+
+function deleteIncoming(o) {
+  if (!o) return;
+  const ord = o.cloudId ? state.orders.find((x) => x.cloudId === o.cloudId) : null;
+  if (ord) { deleteOrder(ord); return; }
+  askConfirm('حذف طلب ' + o.name + ' (' + money(o.subtotal) + ' ' + currency() + ') نهائيًا؟ الخطوة دي مش بترجع.', () => {
+    closeModal('confirmModal');
+    consumedIncoming[o.id] = true;
+    if (o.cloudId && window.Cloud) Cloud.remove(o.cloudId);
+    cloudOrders = cloudOrders.filter((c) => c.id !== o.cloudId);
+    state.incoming = (state.incoming || []).filter((x) => x.id !== o.id);
+    saveNow();
+    renderIncoming();
+    toast('اتحذف الطلب');
   });
 }
 
