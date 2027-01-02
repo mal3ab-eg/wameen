@@ -8,6 +8,7 @@
   var CFG = window.WAMEEN_FB || null;
   var OUTBOX_KEY = 'wameen_cloud_outbox_v1';
   var STATUS_KEY = 'wameen_cloud_status_v1';
+  var REMOVE_KEY = 'wameen_cloud_remove_v1';
   var DEVICE_KEY = 'wameen_cloud_device_v1';
   var WINDOW_MS = 30 * 60 * 60 * 1000; /* آخر 30 ساعة */
 
@@ -35,6 +36,7 @@
 
   function outbox() { var o = lsJson(OUTBOX_KEY, []); return Array.isArray(o) ? o : []; }
   function statusQueue() { var o = lsJson(STATUS_KEY, {}); return (o && typeof o === 'object') ? o : {}; }
+  function removeQueue() { var o = lsJson(REMOVE_KEY, []); return Array.isArray(o) ? o : []; }
   function dropOutbox(key) { lsSet(OUTBOX_KEY, outbox().filter(function (e) { return e.key !== key; })); }
 
   var API = {
@@ -46,7 +48,7 @@
 
     deviceId: deviceId,
     online: function () { return connected; },
-    pending: function () { return outbox().length + Object.keys(statusQueue()).length; },
+    pending: function () { return outbox().length + Object.keys(statusQueue()).length + removeQueue().length; },
 
     init: function () {
       if (API.ready) return true;
@@ -125,12 +127,50 @@
       API.flush();
     },
 
+    /* حذف طلب واحد من السحابة (القواعد بتسمح بالحذف للطلبات الملغية بس) */
+    remove: function (id) {
+      if (!id) return;
+      var list = removeQueue();
+      if (list.indexOf(id) === -1) list.push(id);
+      lsSet(REMOVE_KEY, list);
+      API.flush();
+    },
+
+    /* رقم فاتورة جديد من عداد واحد في السحابة — معاملة ذرّية بتمنع تكرار الأرقام بين الأجهزة */
+    nextNumber: function (localMax) {
+      return new Promise(function (resolve, reject) {
+        if (!API.ready || !db || !connected || !authed) { reject(new Error('offline')); return; }
+        var floor = Math.max(0, Number(localMax) || 0);
+        db.ref('meta/counter').transaction(function (cur) {
+          var base = (typeof cur === 'number' && isFinite(cur)) ? cur : 1001;
+          return Math.max(base, floor) + 1;
+        }, function (err, committed, snap) {
+          if (err || !committed || !snap) { reject(err || new Error('counter')); return; }
+          var v = Number(snap.val());
+          if (!isFinite(v) || v <= 0) { reject(new Error('counter')); return; }
+          resolve(v);
+        });
+      });
+    },
+
+    /* آخر رقم اتاخد في السحابة — عشان شاشة الكاشير تعرض الرقم الحقيقي الجاي */
+    readCounter: function () {
+      return new Promise(function (resolve, reject) {
+        if (!API.ready || !db || !authed) { reject(new Error('offline')); return; }
+        db.ref('meta/counter').once('value').then(function (snap) {
+          var v = Number(snap.val());
+          resolve(isFinite(v) && v > 0 ? v : 0);
+        }).catch(reject);
+      });
+    },
+
     flush: function () {
       if (!API.ready || !db || !connected || !authed || flushing) return;
       var sends = outbox();
       var stat = statusQueue();
+      var dels = removeQueue();
       var ids = Object.keys(stat);
-      if (!sends.length && !ids.length) return;
+      if (!sends.length && !ids.length && !dels.length) return;
       flushing = true;
 
       var jobs = [];
@@ -144,6 +184,11 @@
         jobs.push(db.ref('orders/' + id + '/status').set(val).then(function () {
           var q = statusQueue();
           if (q[id] === val) { delete q[id]; lsSet(STATUS_KEY, q); }
+        }).catch(function () { }));
+      });
+      dels.forEach(function (id) {
+        jobs.push(db.ref('orders/' + id).remove().then(function () {
+          lsSet(REMOVE_KEY, removeQueue().filter(function (x) { return x !== id; }));
         }).catch(function () { }));
       });
 
