@@ -1,5 +1,5 @@
 /* ومين الكشري — service worker (offline) */
-const CACHE = 'wameen-pos-v10';
+const CACHE = 'wameen-pos-v11';
 const ASSETS = [
   './',
   './index.html',
