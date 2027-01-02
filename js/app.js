@@ -2308,9 +2308,13 @@ function renderIncoming() {
       '</div>' +
       '<div class="ic-total">' + money(o.subtotal) + '</div>' +
       (kind === 'live' ? '<button class="ic-open" type="button">فتح</button><button class="ic-x" type="button" aria-label="إلغاء">✕</button>' : '') +
+      (kind === 'done' ? '<button class="ic-x" type="button" aria-label="إلغاء">✕</button>' : '') +
       (kind === 'cancelled' ? '<button class="ic-x" type="button" aria-label="حذف">✕</button>' : '');
     if (kind === 'live') {
       row.querySelector('.ic-open').addEventListener('click', () => openIncoming(o.id));
+      row.querySelector('.ic-x').addEventListener('click', () => dismissIncoming(o.id));
+    }
+    if (kind === 'done') {
       row.querySelector('.ic-x').addEventListener('click', () => dismissIncoming(o.id));
     }
     if (kind === 'cancelled') {
@@ -2370,6 +2374,9 @@ function openIncoming(id) {
 function dismissIncoming(id) {
   const o = incomingMerged().find((x) => x.id === id);
   if (!o) return;
+  /* لو الطلب ده متسجل في السجل كفاتورة، الإلغاء بيتعمل من مكان واحد والتاني بيتظبط معاه */
+  const ord = o.cloudId ? state.orders.find((x) => x.cloudId === o.cloudId) : null;
+  if (ord && !isVoid(ord)) { askVoid(ord); return; }
   askConfirm('إلغاء طلب ' + o.name + ' (' + money(o.subtotal) + ' ' + currency() + ')؟ هيتشال من الوارد وبيفضل في قايمة «ملغي» لحد ما تحذفه.', () => {
     closeModal('confirmModal');
     consumedIncoming[o.id] = true;
